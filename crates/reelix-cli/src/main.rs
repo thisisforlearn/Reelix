@@ -247,8 +247,13 @@ fn make(
             .filter(|w| !w.is_empty())
             .collect();
         let is_finance = words.iter().any(|w| {
-            let stem = w.trim_end_matches('s');
-            FINANCE_HINTS.contains(&stem)
+            // "stocks" -> "stock", "strategies" -> "strategy"
+            let stem = if let Some(base) = w.strip_suffix("ies") {
+                format!("{base}y")
+            } else {
+                w.trim_end_matches('s').to_string()
+            };
+            FINANCE_HINTS.contains(&stem.as_str())
         });
         if is_finance {
             ProjectKind::Finance

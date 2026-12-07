@@ -126,7 +126,19 @@ metrics, exposure, risk-free and annualised excess return.
 - The Rust side has only the core serde tests; the renderer has no golden-frame tests.
 - One connection at a time in the gate server.
 
-### Round 3
+### Round 3 - 2026-12-07 (final ship review)
 
-_(pending - final ship review)_
+A third auditor verified the round-2 fixes one by one and scanned for critical risks.
+
+- All nine named fixes **PASS** with file:line evidence (edge-to-edge glyph UVs, per-instance
+  camera reaching the shader, encoder stderr surfacing, `is_return`, clamped CAGR,
+  risk-free wiring, fps/kind guards, SRT rounding, 5 s gate timeout).
+- Every gate green: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace`,
+  40 Python tests, `ruff`.
+- Sanity scan: no secrets in the repo, no writes to `C:` or to the read-only market data,
+  no panic surfaces, no data-loss paths.
+- Non-blocking nits fixed afterwards: unused `image` dependency removed from
+  `reelix-render`; the auto-kind heuristic now handles plurals ("strategies").
+- **Verdict: shippable as a local v1.**
+
 
