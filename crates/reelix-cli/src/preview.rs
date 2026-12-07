@@ -23,8 +23,10 @@ pub fn run(project: &Path, gate: &str, open: bool, port: u16) -> Result<bool> {
     let decision = loop {
         let (mut stream, _) = listener.accept()?;
         // Browsers open speculative/idle connections; never block the gate on one.
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-        let Ok(clone) = stream.try_clone() else { continue };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let Ok(clone) = stream.try_clone() else {
+            continue;
+        };
         let mut reader = BufReader::new(clone);
         let mut request_line = String::new();
         if reader.read_line(&mut request_line).unwrap_or(0) == 0 {

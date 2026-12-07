@@ -27,8 +27,10 @@ const TEXT_ATTRS: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
 const CUBE_ATTRS: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-const BAR_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-    2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4
+const BAR_ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+    2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+    6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
+    10 => Float32x4
 ];
 
 struct Dynamic {
@@ -87,7 +89,6 @@ pub struct Renderer {
     text_engine: TextEngine,
     target: wgpu::Texture,
     color_view: wgpu::TextureView,
-    depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
     readback: wgpu::Buffer,
     padded_row: u32,
@@ -369,7 +370,6 @@ impl Renderer {
             text_engine,
             target,
             color_view,
-            depth,
             depth_view,
             readback,
             padded_row,

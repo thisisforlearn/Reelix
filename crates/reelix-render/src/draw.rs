@@ -16,6 +16,8 @@ pub struct ShapeVertex {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct BarInstance {
     pub model: [[f32; 4]; 4],
+    /// Per-instance view-projection: overlapping scenes must not share a camera.
+    pub vp: [[f32; 4]; 4],
     pub color: [f32; 4],
 }
 
@@ -110,11 +112,12 @@ impl DrawList {
         }
     }
 
-    pub fn bar(&mut self, center: Vec3, size: Vec3, color: [f32; 4]) {
+    pub fn bar(&mut self, vp: Mat4, center: Vec3, size: Vec3, color: [f32; 4]) {
         // the cube spans -1..1, so half of the wanted extent
         let model = Mat4::from_scale_rotation_translation(size * 0.5, glam::Quat::IDENTITY, center);
         self.bars.push(BarInstance {
             model: model.to_cols_array_2d(),
+            vp: vp.to_cols_array_2d(),
             color,
         });
     }

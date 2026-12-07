@@ -63,7 +63,10 @@ impl FfmpegEncoder {
             cmd.arg("-i").arg(audio);
         }
 
-        cmd.arg("-c:v").arg(opts.codec).arg("-b:v").arg(opts.bitrate);
+        cmd.arg("-c:v")
+            .arg(opts.codec)
+            .arg("-b:v")
+            .arg(opts.bitrate);
         if !opts.codec.contains("qsv") {
             // QSV handles its own conversion; software encoders must not emit 4:4:4.
             cmd.arg("-pix_fmt").arg("yuv420p");
@@ -104,12 +107,35 @@ impl FfmpegEncoder {
             buf
         });
 
-        Ok(Self { child, stdin, stderr_thread: Some(stderr_thread), out: opts.out.to_path_buf(), part })
+        Ok(Self {
+            child,
+            stdin,
+            stderr_thread: Some(stderr_thread),
+            out: opts.out.to_path_buf(),
+            part,
+        })
     }
 
     pub fn write_frame(&mut self, rgba: &[u8]) -> Result<()> {
-        let stdin = self.stdin.as_mut().context("encoder stdin already closed")?;
-        stdin.write_all(rgba).context("writing frame to ffmpeg")?;
+        let result = match self.stdin.as_mut() {
+            Some(stdin) => stdin.write_all(rgba),
+            None => bail!("encoder stdin already closed"),
+        };
+        if let Err(err) = result {
+            // Surface ffmpeg's own message instead of a bare broken pipe.
+            drop(self.stdin.take());
+            let _ = self.child.wait();
+            let log = self
+                .stderr_thread
+                .take()
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
+            let _ = std::fs::remove_file(&self.part);
+            bail!(
+                "writing frame to ffmpeg failed ({err}); ffmpeg said: {}",
+                log.trim()
+            );
+        }
         Ok(())
     }
 
@@ -125,8 +151,9 @@ impl FfmpegEncoder {
             let _ = std::fs::remove_file(&self.part);
             bail!("ffmpeg failed ({}): {}", status, err.trim());
         }
-        std::fs::rename(&self.part, &self.out)
-            .with_context(|| format!("renaming {} to {}", self.part.display(), self.out.display()))?;
+        std::fs::rename(&self.part, &self.out).with_context(|| {
+            format!("renaming {} to {}", self.part.display(), self.out.display())
+        })?;
         Ok(self.out.clone())
     }
 }

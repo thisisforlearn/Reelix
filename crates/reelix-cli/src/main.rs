@@ -217,6 +217,7 @@ fn slug(s: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // CLI orchestration: one flat set of flags
 fn make(
     root: &Path,
     input: &str,
@@ -240,7 +241,16 @@ fn make(
             "stock", "market", "backtest", "strategy", "sma", "ema", "rsi", "trade", "invest",
             "bond", "index", "sharpe",
         ];
-        if FINANCE_HINTS.iter().any(|h| t.contains(h)) {
+        // whole words only: "smart" is not "sma", "cinema" is not "ema"
+        let words: Vec<&str> = t
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let is_finance = words.iter().any(|w| {
+            let stem = w.trim_end_matches('s');
+            FINANCE_HINTS.contains(&stem)
+        });
+        if is_finance {
             ProjectKind::Finance
         } else {
             ProjectKind::Facts
@@ -385,6 +395,9 @@ fn render_project(
     }
 
     let fps = fps_override.unwrap_or(sb.fps.max(1));
+    if fps == 0 {
+        anyhow::bail!("fps must be positive");
+    }
     let duration = if preview {
         sb.duration.min(5.0)
     } else {

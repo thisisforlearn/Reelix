@@ -17,7 +17,13 @@ def finance_summary(project: Path, topic: str) -> dict:
     frame = load_symbol(symbol, root=root)
     strategy = detect_strategy(topic)
     spec = get_strategy(strategy)
-    result = run_backtest(frame, strategy, dict(spec.default_params), symbol=symbol)
+    result = run_backtest(
+        frame,
+        strategy,
+        dict(spec.default_params),
+        symbol=symbol,
+        risk_free=float(cfg.get("finance", {}).get("risk_free", 0.0)),
+    )
     return {
         "symbol": symbol,
         "strategy": strategy,

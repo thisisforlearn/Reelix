@@ -16,7 +16,11 @@ struct VIn {
     @location(3) m1: vec4<f32>,
     @location(4) m2: vec4<f32>,
     @location(5) m3: vec4<f32>,
-    @location(6) color: vec4<f32>,
+    @location(6) v0: vec4<f32>,
+    @location(7) v1: vec4<f32>,
+    @location(8) v2: vec4<f32>,
+    @location(9) v3: vec4<f32>,
+    @location(10) color: vec4<f32>,
 };
 
 struct VOut {
@@ -29,9 +33,10 @@ struct VOut {
 @vertex
 fn vs(in: VIn) -> VOut {
     let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
+    let vp = mat4x4<f32>(in.v0, in.v1, in.v2, in.v3);
     let world = model * vec4<f32>(in.pos, 1.0);
     var o: VOut;
-    o.clip = g.view_proj * world;
+    o.clip = vp * world;
     o.world = world.xyz;
     o.normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
     o.color = in.color;

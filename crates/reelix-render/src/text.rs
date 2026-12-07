@@ -139,7 +139,7 @@ impl TextEngine {
     pub fn new(device: &wgpu::Device, fonts: Fonts) -> Self {
         // 4096^2 R8 = 16 MB: enough for a long video with many sizes. If it ever
         // fills, text is dropped with a loud warning rather than corrupting frames.
-        let atlas_px = 4096;
+        let atlas_px = device.limits().max_texture_dimension_2d.min(4096);
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("glyph atlas"),
             size: wgpu::Extent3d {
@@ -324,10 +324,10 @@ impl TextEngine {
         );
 
         let uv = [
-            (self.pen_x + pad) as f32 / self.atlas_px as f32 + 0.5 / self.atlas_px as f32,
-            (self.pen_y + pad) as f32 / self.atlas_px as f32 + 0.5 / self.atlas_px as f32,
-            (self.pen_x + pad + gw) as f32 / self.atlas_px as f32 - 0.5 / self.atlas_px as f32,
-            (self.pen_y + pad + gh) as f32 / self.atlas_px as f32 - 0.5 / self.atlas_px as f32,
+            (self.pen_x + pad) as f32 / self.atlas_px as f32,
+            (self.pen_y + pad) as f32 / self.atlas_px as f32,
+            (self.pen_x + pad + gw) as f32 / self.atlas_px as f32,
+            (self.pen_y + pad + gh) as f32 / self.atlas_px as f32,
         ];
         let g = Glyph {
             uv,

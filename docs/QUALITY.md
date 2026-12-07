@@ -95,7 +95,38 @@ They were instructed to be brutal and default to no praise.
 - LLM-written essay/facts scripts require a running llama.cpp server; finance and
   script-file modes work without one.
 
-### Round 2
+### Round 2 - 2026-12-07 (fix verification)
 
-_(pending - re-audit of the fixes above)_
+A second auditor re-reviewed every round-1 fix and ran real end-to-end renders.
+
+**Correct and confirmed:** encoder drain/part-file/`-t`/yuv420p; canonical uniform layouts;
+dimension validation; kerning, atlas and caption fixes; bars labels; crossfade; finance
+`is_return`, benchmark guard, prefix drop, word-boundary strategy detection, capped
+metrics, exposure, risk-free and annualised excess return.
+
+**Fixed after round 2**
+
+| Finding | Resolution |
+|---|---|
+| Encoder hid ffmpeg's real error on write failure | `write_frame` joins the stderr thread, deletes the part file and reports ffmpeg's message |
+| Half-texel UV inset blurred every glyph (wrong direction) | inset removed; glyph quads are edge-to-edge |
+| "In sample" number was recomputed from downsampled equity | uses `metrics["is_return"]` |
+| Strategy CAGR unclamped; huge percentages not compact | clamped at the source; `k%` / `M%` formatting |
+| `risk_free` missing in the standalone finance command | wired |
+| 4096 atlas not checked against the device limit | `min(device limit, 4096)` |
+| `--fps 0` accepted | rejected with an error |
+| Overlapping 3D scenes shared one camera (regression) | per-instance view-projection for bars |
+| SRT could emit `,1000` | total milliseconds rounded once |
+| Gate could stall 30 s on a speculative connection | 5 s request timeout |
+
+**Still open (documented, not hidden):**
+- The gate lists file names/sizes but not mtimes, so an old render could be approved after
+  a failed re-render.
+- Text-only captions (no word timings) wrap but do not shrink.
+- The Rust side has only the core serde tests; the renderer has no golden-frame tests.
+- One connection at a time in the gate server.
+
+### Round 3
+
+_(pending - final ship review)_
 

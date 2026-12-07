@@ -14,6 +14,8 @@ def _fmt_pct(x: float, digits: int = 1) -> str:
     v = x * 100
     if not v == v:  # NaN
         return "n/a"
+    if abs(v) >= 1_000_000:
+        return f"{v / 1_000_000:.2f}M%"
     if abs(v) >= 10_000:
         return f"{v / 1000:,.1f}k%"
     if abs(v) >= 1_000:
@@ -45,9 +47,7 @@ def build_finance_script(result: Any, topic: str) -> dict:
     raw_strategy = result.strategy or "strategy"
     strategy = STRATEGY_LABELS.get(raw_strategy, raw_strategy.replace("_", " "))
 
-    equity = result.equity or [1.0]
-    split = max(1, min(len(equity) - 1, int(len(equity) * 0.7))) if len(equity) > 1 else 0
-    is_ret = equity[split] / equity[0] - 1.0 if split else ret
+    is_ret = float(m.get("is_return", ret))
 
     bench_total = m["benchmark_return"]
     bench = result.benchmark

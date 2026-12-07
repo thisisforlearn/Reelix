@@ -234,6 +234,7 @@ impl Ctx<'_> {
             let tone = if v < 0.0 { color::RED } else { color::CYAN };
             let center_y = if v < 0.0 { -h * 0.5 } else { h * 0.5 };
             self.dl.bar(
+                self.vp,
                 Vec3::new(x, center_y, 0.0),
                 Vec3::new(0.66, h.max(0.02), 0.66),
                 color::alpha(tone, alpha * (0.55 + 0.45 * reveal)),

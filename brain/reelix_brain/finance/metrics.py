@@ -69,6 +69,9 @@ def compute_metrics(
     total_return = float(eq[-1] / eq[0] - 1.0)
     if years > 0 and eq[-1] > 0:
         cagr = float((eq[-1] / eq[0]) ** (1.0 / years) - 1.0)
+        if not math.isfinite(cagr):
+            cagr = 10.0
+        cagr = max(-1.0, min(cagr, 10.0))
     elif years > 0:
         cagr = -1.0
     else:
