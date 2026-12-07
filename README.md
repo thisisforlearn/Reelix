@@ -146,6 +146,20 @@ Every long step has a progress bar with ETA.
 if ever used, live in `.env` (git-ignored) - never in the repo. Reelix runs fully local by
 default.
 
+### Local LLM (essay / facts scripts)
+
+Finance videos and `--script` inputs need no LLM. For LLM-written scripts, build
+llama.cpp with Vulkan and start its server (the app talks to it over localhost):
+
+```powershell
+# once: build llama.cpp with Vulkan into tools\llama.cpp (git-ignored)
+llama-server.exe -m D:\models-ggif\Spark-X2.6-4B-Q6_K.gguf -ngl 99 -c 4096 --reasoning off
+```
+
+`--reasoning off` matters: with reasoning on, a small model can spend its whole token
+budget thinking and return no answer. The server address is `[llm].server` in
+`reelix.toml`.
+
 ---
 
 ## Quality

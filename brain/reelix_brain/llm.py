@@ -12,7 +12,7 @@ class LlmUnavailable(RuntimeError):
 
 
 class LlamaCpp:
-    def __init__(self, server: str = "http://127.0.0.1:8080", timeout: float = 180.0):
+    def __init__(self, server: str = "http://127.0.0.1:8080", timeout: float = 600.0):
         self.server = server.rstrip("/")
         self.timeout = timeout
 
@@ -33,22 +33,42 @@ class LlamaCpp:
             ) from exc
 
     def complete(self, prompt: str, max_tokens: int = 512, temperature: float = 0.7) -> str:
-        # native llama.cpp endpoint
+        # OpenAI-compatible chat endpoint: applies the model's chat template.
         data = self._post(
-            "/completion",
+            "/v1/chat/completions",
             {
-                "prompt": prompt,
-                "n_predict": max_tokens,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": max_tokens,
                 "temperature": temperature,
-                "stop": ["</s>", "<|eot_id|>", "<|im_end|>"],
             },
         )
-        return str(data.get("content", "")).strip()
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        text = str(message.get("content") or "").strip()
+        if not text:
+            # reasoning models can spend the whole budget in reasoning_content
+            text = str(message.get("reasoning_content") or "").strip()
+        return text
 
     @staticmethod
     def parse_json(text: str) -> dict:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start < 0 or end <= start:
-            raise ValueError(f"LLM did not return JSON: {text[:200]!r}")
-        return json.loads(text[start : end + 1])
+        text = text.strip()
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+        # reasoning models may emit prose with braces before the real answer:
+        # scan balanced objects and prefer the last valid one.
+        for start in [i for i, c in enumerate(text) if c == "{"][::-1]:
+            depth = 0
+            for end in range(start, len(text)):
+                if text[end] == "{":
+                    depth += 1
+                elif text[end] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            return json.loads(text[start : end + 1])
+                        except json.JSONDecodeError:
+                            break
+        raise ValueError(f"LLM did not return JSON: {text[:200]!r}")

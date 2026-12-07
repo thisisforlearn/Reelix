@@ -149,7 +149,7 @@ def build_essay_script(topic: str, llm) -> dict:
         "hook, beats (array of {text, visual_kind}) and payoff. No markdown.\n"
         f"Topic: {topic}"
     )
-    raw = llm.complete(prompt, max_tokens=400)
+    raw = llm.complete(prompt, max_tokens=1500)
     data = llm.parse_json(raw)
     beats = [
         {"text": b["text"], "visual": {"kind": b.get("visual_kind", "quote")}}
