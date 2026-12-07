@@ -50,11 +50,14 @@ fn project(vp: Mat4, p: Vec3) -> Option<(f32, f32)> {
 }
 
 /// 0..1 kick from the most recent music beat, decaying in ~150 ms.
+/// `beats` must be sorted ascending (the brain writes them in order).
 fn beat_pulse(beats: &[f64], t: f32) -> f32 {
     let t = t as f64;
-    match beats.iter().rev().find(|&&b| b <= t).copied() {
-        Some(b) => (-((t - b) as f32) * 7.0).exp(),
-        None => 0.0,
+    let idx = beats.partition_point(|&b| b <= t);
+    if idx == 0 {
+        0.0
+    } else {
+        (-((t - beats[idx - 1]) as f32) * 7.0).exp()
     }
 }
 
@@ -830,12 +833,14 @@ fn captions(
             let ww = widths[k];
 
             if is_active {
-                // grow the highlight pill instead of snapping it
+                // grow the highlight around the word instead of snapping it
                 let grow = smoothstep(((t - word.start as f32) / 0.12).clamp(0.0, 1.0));
+                let full = ww + 20.0;
+                let highlight = full * grow;
                 dl.rect(
-                    x - 10.0,
+                    x + ww * 0.5 - highlight * 0.5,
                     y - 8.0 - pop * 2.0,
-                    (ww + 20.0) * grow.max(0.15),
+                    highlight,
                     size + 18.0,
                     color::alpha(color::CYAN, 0.16),
                     14.0,

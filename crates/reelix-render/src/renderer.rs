@@ -554,8 +554,18 @@ fn load_fonts(fonts_dir: &Path) -> Result<Fonts> {
         }
         let sys = win.join(fallback);
         if sys.is_file() {
+            eprintln!(
+                "[reelix] warning: {} is missing - falling back to system font {}",
+                local.display(),
+                sys.display()
+            );
             return sys;
         }
+        eprintln!(
+            "[reelix] warning: {} and {} are missing - falling back to Arial",
+            local.display(),
+            sys.display()
+        );
         win.join("arial.ttf")
     };
     Fonts::load(

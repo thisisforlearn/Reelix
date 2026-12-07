@@ -113,7 +113,7 @@ def build_sfx(timeline: list[dict], duration: float, beats: list[float]) -> np.n
         place(sweep, int(start * SR))
 
     click = tick()
-    for beat in beats[3::4]:  # every fourth beat
+    for beat in beats[4::4]:  # every fourth beat, on the music's accented downbeat
         place(click, int(beat * SR))
 
     peak = float(np.max(np.abs(out)))

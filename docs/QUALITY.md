@@ -168,6 +168,11 @@ Found while actually using the shipped binary on this machine (16 GB shared with
 - Fonts: open-license display/bold/regular/mono set in `assets/fonts` (see FONTS.md).
 - New tests: `test_contract.py` (17), `test_sound_design.py` (5) and the GPU frame smoke
   test (`frame_smoke.rs`: frame size, visible ink, determinism).
+- Polish audit (round 4) fixes: SFX ticks now land on the music's accented downbeat, the
+  caption highlight expands around the word, the GPU smoke test loads the bundled fonts
+  and fails instead of skipping on non-adapter errors, font fallbacks are announced,
+  `beat_pulse` uses binary search, and tests pin the transition mapping and the `beats`
+  default for older storyboards.
 
 
 

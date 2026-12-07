@@ -24,13 +24,22 @@ const FIXTURE: &str = r#"{
 }"#;
 
 fn renderer() -> Option<Renderer> {
-    Renderer::new(1080, 1920, std::path::Path::new("assets/fonts")).ok()
+    // Only skip when there is genuinely no Vulkan adapter: a broken shader, a
+    // bad font or an atlas failure must fail the test, not silently skip it.
+    if reelix_render::probe_gpu().is_err() {
+        eprintln!("no Vulkan adapter - skipping GPU test");
+        return None;
+    }
+    let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    Some(
+        Renderer::new(1080, 1920, &fonts)
+            .expect("renderer must initialize when a Vulkan adapter exists"),
+    )
 }
 
 #[test]
 fn renders_visible_deterministic_frames() {
     let Some(mut renderer) = renderer() else {
-        eprintln!("no Vulkan adapter - skipping GPU test");
         return;
     };
     let sb: reelix_core::Storyboard = serde_json::from_str(FIXTURE).unwrap();

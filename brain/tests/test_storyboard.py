@@ -45,6 +45,19 @@ def test_all_scene_kinds_present():
     assert kinds == ["hook", "chart", "bars3d", "stats", "cards", "globe", "outro"]
 
 
+def test_transition_per_kind():
+    sb = build_storyboard(sample_script())
+    assert [s["transition_in"] for s in sb["scenes"]] == [
+        "fade",
+        "slide_up",
+        "fade",
+        "slide_up",
+        "slide_up",
+        "fade",
+        "fade",
+    ]
+
+
 def test_top_level_contract():
     sb = build_storyboard(sample_script(), fps=60, width=1080, height=1920, title="t")
     assert sb["width"] == 1080 and sb["height"] == 1920 and sb["fps"] == 60

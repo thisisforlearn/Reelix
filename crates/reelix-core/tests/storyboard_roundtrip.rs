@@ -41,6 +41,15 @@ fn storyboard_fixture_roundtrips() {
 }
 
 #[test]
+fn beats_default_when_absent() {
+    // older storyboards have no "beats" field: it must default, not fail
+    let sb: Storyboard = serde_json::from_str(r#"{"width":1080,"height":1920,"duration":1.0}"#)
+        .expect("minimal storyboard must deserialize");
+    assert!(sb.beats.is_empty());
+    assert!(sb.scenes.is_empty());
+}
+
+#[test]
 fn project_stage_state_roundtrips() {
     let mut project = Project::new("demo", ProjectKind::Finance, "SPY test");
     project.set_stage("script", StageState::Done);
