@@ -1,0 +1,36 @@
+# build + tool caches (kept on D:)
+/target
+/.cargo-home
+/.tmp
+/.venv
+/.uv-cache
+/models
+/tools
+/out
+*.log
+.env
+.env.*
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+brain/*.egg-info/
+brain/.pytest_cache/
+
+# generated media
+*.mp4
+*.mkv
+*.wav
+*.mp3
+*.onnx
+*.gguf
+*.bin
+
+# editor / os
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,41 @@
+# Reelix configuration. Paths are relative to the project root and all heavy
+# data stays on D: - this machine has <1 GB free on C:.
+
+[general]
+out_dir = "out"
+language = "en"
+
+[render]
+width = 1080
+height = 1920
+fps = 30
+codec = "h264_qsv"
+bitrate = "12M"
+style = "finance"
+
+[paths]
+# read-only market data (never written to)
+data_dir = "D:/data-stocks-read-only-not-delete-anything"
+models_dir = "models"
+tools_dir = "tools"
+fonts_dir = "assets/fonts"
+music_dir = "assets/music"
+
+[llm]
+backend = "llama_cpp"
+server = "http://127.0.0.1:8080"
+model = "D:/models-ggif/Spark-X2.6-4B-Q6_K.gguf"
+
+[tts]
+engine = "kokoro"
+voice = "af_heart"
+speed = 1.0
+
+[finance]
+risk_free = 0.0
+commission_bps = 5.0
+slippage_bps = 5.0
+
+[upload]
+enabled = false
+# path comes from the REELIX_YT_CLIENT_SECRET environment variable, never this file

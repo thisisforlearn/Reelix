@@ -1,0 +1,22 @@
+[package]
+name = "reelix-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "reelix"
+path = "src/main.rs"
+
+[dependencies]
+reelix-core = { workspace = true }
+reelix-render = { workspace = true }
+reelix-encode = { workspace = true }
+reelix-bridge = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+indicatif = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
