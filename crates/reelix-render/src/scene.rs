@@ -49,6 +49,15 @@ fn project(vp: Mat4, p: Vec3) -> Option<(f32, f32)> {
     Some(((ndc.x * 0.5 + 0.5) * WIDTH, (0.5 - ndc.y * 0.5) * HEIGHT))
 }
 
+/// 0..1 kick from the most recent music beat, decaying in ~150 ms.
+fn beat_pulse(beats: &[f64], t: f32) -> f32 {
+    let t = t as f64;
+    match beats.iter().rev().find(|&&b| b <= t).copied() {
+        Some(b) => (-((t - b) as f32) * 7.0).exp(),
+        None => 0.0,
+    }
+}
+
 fn with_alpha(style: &TextStyle, a: f32) -> TextStyle {
     TextStyle {
         font: style.font,
@@ -102,6 +111,10 @@ struct Ctx<'a> {
     dl: DrawList,
     camera: Camera,
     vp: Mat4,
+    /// Primary color of the active style pack.
+    accent: [f32; 4],
+    /// 0..1 kick from the nearest music beat, decays over ~150 ms.
+    pulse: f32,
 }
 
 impl Ctx<'_> {
@@ -161,7 +174,13 @@ impl Ctx<'_> {
             let y = (phase - t * speed).rem_euclid(HEIGHT);
             let r = 2.0 + hash(seed + 3) * 7.0;
             let a = 0.04 + hash(seed + 4) * 0.10;
-            self.dl.glow(x, y, r * 4.0, color::alpha(accent, a), 4.0);
+            self.dl.glow(
+                x,
+                y,
+                r * 4.0 * (1.0 + self.pulse * 0.45),
+                color::alpha(accent, a),
+                4.0,
+            );
         }
     }
 
@@ -170,8 +189,8 @@ impl Ctx<'_> {
         self.dl.glow(
             WIDTH * 0.5,
             820.0,
-            620.0,
-            color::alpha(color::CYAN, 0.05 * alpha),
+            620.0 * (1.0 + self.pulse * 0.18),
+            color::alpha(color::CYAN, (0.05 + self.pulse * 0.03) * alpha),
             3.0,
         );
         if !kicker.is_empty() {
@@ -627,16 +646,35 @@ impl Painter {
         t: f64,
     ) -> Frame {
         let tf = t as f32;
+        let accent = match sb.style.as_str() {
+            "tech" => color::GREEN,
+            "documentary" => color::AMBER,
+            "cinematic" => [1.0, 0.88, 0.75, 1.0],
+            _ => color::CYAN,
+        };
+        let pulse = beat_pulse(&sb.beats, tf);
         let mut ctx = Ctx {
             text: text_engine,
             queue,
             dl: DrawList::new(),
             camera: Camera::default(),
             vp: Camera::default().view_proj(WIDTH / HEIGHT),
+            accent,
+            pulse,
         };
 
         ctx.particles(tf, color::CYAN, 46);
         ctx.particles(tf + 9.0, color::VIOLET, 26);
+        // the frame breathes with the music
+        let accent = ctx.accent;
+        let pulse = ctx.pulse;
+        ctx.dl.glow(
+            WIDTH * 0.5,
+            HEIGHT * 0.98,
+            HEIGHT * 0.42,
+            color::alpha(accent, 0.025 + pulse * 0.035),
+            2.2,
+        );
 
         for scene in &sb.scenes {
             let base = scene.base();
@@ -649,6 +687,8 @@ impl Painter {
             }
             let alpha = scene_alpha(base, t);
             let p = base.progress(t) as f32;
+            let shape_mark = ctx.dl.shapes.len();
+            let text_mark = ctx.dl.text.len();
             match scene {
                 Scene::Hook { kicker, title, .. } => ctx.hook(kicker, title, p, alpha),
                 Scene::Bars3d {
@@ -671,6 +711,18 @@ impl Painter {
                 Scene::Outro {
                     title, subtitle, ..
                 } => ctx.outro(title, subtitle, p, alpha),
+            }
+
+            // slide_up: shift only this scene's fresh vertices, after it drew.
+            if base.transition_in == "slide_up" {
+                let k = 1.0 - ease_out_cubic(((tf - start) / 0.42).clamp(0.0, 1.0));
+                let offset = k * 64.0;
+                for v in &mut ctx.dl.text[text_mark..] {
+                    v.pos[1] += offset;
+                }
+                for v in &mut ctx.dl.shapes[shape_mark..] {
+                    v.rect[1] += offset;
+                }
             }
         }
 
@@ -778,10 +830,12 @@ fn captions(
             let ww = widths[k];
 
             if is_active {
+                // grow the highlight pill instead of snapping it
+                let grow = smoothstep(((t - word.start as f32) / 0.12).clamp(0.0, 1.0));
                 dl.rect(
                     x - 10.0,
                     y - 8.0 - pop * 2.0,
-                    ww + 20.0,
+                    (ww + 20.0) * grow.max(0.15),
                     size + 18.0,
                     color::alpha(color::CYAN, 0.16),
                     14.0,

@@ -152,6 +152,22 @@ Found while actually using the shipped binary on this machine (16 GB shared with
 - `llama-server.exe` was not on PATH -> new `reelix llm` command starts the locally built
   server with the configured model, `-ngl 99` and `--reasoning off`.
 - `examples/topics.txt` and `examples/script.md` added so the README commands run as written.
+- A missing LLM server used to dump a full Python traceback -> the brain now prints one clean
+  error line (`run reelix llm`) and exits 2.
+- `reelix llm` warns when free RAM is below the model size and retries on the CPU with a
+  2048 context if the Vulkan load fails (low shared memory).
+
+### Polish pass - 2026-12-07
+
+- Audio-reactive visuals: the music's beat times are written into the storyboard and the
+  renderer pulses its glows on each beat.
+- Procedural sound design (`sound_design.py`): impact, whooshes at scene starts and soft
+  ticks, mixed under the voice - no downloaded assets.
+- Scene transitions vary (`fade` / `slide_up`) instead of every cut looking the same.
+- Caption highlight grows into the word instead of snapping.
+- Fonts: open-license display/bold/regular/mono set in `assets/fonts` (see FONTS.md).
+- New tests: `test_contract.py` (17), `test_sound_design.py` (5) and the GPU frame smoke
+  test (`frame_smoke.rs`: frame size, visible ink, determinism).
 
 
 

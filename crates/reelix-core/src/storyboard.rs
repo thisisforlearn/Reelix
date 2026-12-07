@@ -25,6 +25,9 @@ pub struct Storyboard {
     pub scenes: Vec<Scene>,
     #[serde(default)]
     pub captions: Vec<CaptionLine>,
+    /// Beat times in seconds from the music bed, for audio-reactive visuals.
+    #[serde(default)]
+    pub beats: Vec<f64>,
 }
 
 impl Storyboard {

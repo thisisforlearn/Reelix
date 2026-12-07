@@ -29,7 +29,7 @@ class LlamaCpp:
         except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
             raise LlmUnavailable(
                 f"local LLM server not reachable at {self.server} ({exc}). "
-                "Start llama.cpp or pass --script."
+                "Start it with `reelix llm` (or pass --script)."
             ) from exc
 
     def complete(self, prompt: str, max_tokens: int = 512, temperature: float = 0.7) -> str:

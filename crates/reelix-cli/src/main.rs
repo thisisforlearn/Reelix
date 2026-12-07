@@ -376,6 +376,48 @@ fn render(root: &Path, project: &Path, preview: bool) -> Result<()> {
     render_project(root, project, preview, &cfg, None)
 }
 
+fn free_ram_gb() -> Option<f64> {
+    let out = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "[math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB,2)",
+        ])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .replace(',', ".");
+    text.parse().ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_llama_server(
+    server: &Path,
+    model: &str,
+    port: &str,
+    gpu_layers: &str,
+    ctx: &str,
+    extra: &[String],
+) -> Result<std::process::ExitStatus> {
+    std::process::Command::new(server)
+        .arg("-m")
+        .arg(model)
+        .arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg(port)
+        .arg("-ngl")
+        .arg(gpu_layers)
+        .arg("-c")
+        .arg(ctx)
+        .arg("--reasoning")
+        .arg("off")
+        .args(extra)
+        .status()
+        .with_context(|| format!("running {}", server.display()))
+}
+
 fn llm(root: &Path, extra: &[String]) -> Result<()> {
     let cfg = config(root)?;
     let server = root
@@ -393,30 +435,36 @@ fn llm(root: &Path, extra: &[String]) -> Result<()> {
     if !Path::new(&cfg.llm.model).is_file() {
         anyhow::bail!("model not found: {}", cfg.llm.model);
     }
+    let model_gb = std::fs::metadata(&cfg.llm.model)
+        .map(|m| m.len() as f64 / 1e9)
+        .unwrap_or(0.0);
+    if let Some(free) = free_ram_gb() {
+        if free < model_gb + 1.0 {
+            eprintln!(
+                "warning: only {free:.1} GB RAM free and the model is {model_gb:.1} GB \
+                 (16 GB is shared with the iGPU). Close other apps if loading fails."
+            );
+        }
+    }
     let port = cfg.llm.server.rsplit(':').next().unwrap_or("8080");
     println!(
         "starting {} on 127.0.0.1:{port} with {}",
         server.display(),
         cfg.llm.model
     );
-    let status = std::process::Command::new(&server)
-        .arg("-m")
-        .arg(&cfg.llm.model)
-        .arg("--host")
-        .arg("127.0.0.1")
-        .arg("--port")
-        .arg(port)
-        .arg("-ngl")
-        .arg("99")
-        .arg("-c")
-        .arg("4096")
-        .arg("--reasoning")
-        .arg("off")
-        .args(extra)
-        .status()
-        .with_context(|| format!("running {}", server.display()))?;
+    let status = run_llama_server(&server, &cfg.llm.model, port, "99", "4096", extra)?;
     if !status.success() {
-        anyhow::bail!("llama-server exited with {status}");
+        eprintln!(
+            "[reelix] llama-server failed (usually low shared memory). \
+             Retrying on CPU with a 2048 context..."
+        );
+        let retry = run_llama_server(&server, &cfg.llm.model, port, "0", "2048", extra)?;
+        if !retry.success() {
+            anyhow::bail!(
+                "llama-server exited with {retry}. If it ran out of memory, close other \
+                 apps - this machine shares 16 GB with the iGPU."
+            );
+        }
     }
     Ok(())
 }

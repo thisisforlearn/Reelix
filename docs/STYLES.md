@@ -72,6 +72,18 @@ never on text.
 | `outro` | Logo mark, payoff line, disclaimer, accent rule |
 | `captions` | Word-by-word karaoke, active word in cyan with a pill, max 2 lines |
 
+## Sound and sync
+
+- The music bed is procedural at 88 BPM; every beat time is written into the storyboard
+  (`beats`), so audio and visuals share one clock.
+- The renderer pulses its glows with the most recent beat (about 150 ms decay): the frame
+  breathes with the track instead of animating on an unrelated timer.
+- Sound effects are generated in numpy (no assets): a low impact on the first frame, a
+  whoosh at every scene start, a soft tick every fourth beat. They sit under the voice.
+- Captions are word-level aligned to the actual synthesized voice, so caption, narration
+  and scene timing all derive from the same audio.
+- Scene entries use `fade` or `slide_up` (64 px rise over 0.42 s). There are no hard cuts.
+
 ## Anti-slop rules
 
 1. No default font stacks in the final look; typography is chosen, not inherited.

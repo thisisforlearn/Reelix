@@ -23,7 +23,8 @@ const FIXTURE: &str = r#"{
   ],
   "captions": [
     {"start":0.3,"end":2.8,"text":"This one rule","words":[{"text":"This","start":0.3,"end":0.8},{"text":"one","start":0.8,"end":1.2},{"text":"rule","start":1.2,"end":2.8}]}
-  ]
+  ],
+  "beats": [0.0, 0.68, 1.36]
 }"#;
 
 #[test]
@@ -32,6 +33,7 @@ fn storyboard_fixture_roundtrips() {
     assert_eq!(sb.scenes.len(), 8);
     assert_eq!(sb.fps, 30);
     assert_eq!(sb.captions.len(), 1);
+    assert_eq!(sb.beats.len(), 3);
     let encoded = serde_json::to_string(&sb).expect("must serialize");
     let again: Storyboard = serde_json::from_str(&encoded).expect("must re-deserialize");
     assert_eq!(again.scenes.len(), 8);

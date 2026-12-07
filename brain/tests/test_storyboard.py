@@ -34,7 +34,7 @@ def test_scene_count_and_contiguity():
     for scene in sb["scenes"]:
         assert scene["start"] == prev_end
         assert scene["end"] > scene["start"]
-        assert scene["transition_in"] == "fade"
+        assert scene["transition_in"] in {"fade", "slide_up"}
         prev_end = scene["end"]
     assert abs(sb["duration"] - prev_end) < 1e-6
 

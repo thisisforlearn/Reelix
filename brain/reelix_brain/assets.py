@@ -17,6 +17,7 @@ from .audio import (
     write_wav,
 )
 from .config import load_config
+from .sound_design import beat_times, build_sfx
 from .storyboard import write_json
 
 GAP = 0.22
@@ -149,8 +150,13 @@ def build_assets(project: Path, voice: str | None = None) -> dict:
     voice_track = np.concatenate(pieces) if pieces else np.zeros(SR, dtype=np.float32)
     total = len(voice_track) / SR + 0.35
 
+    beats = beat_times(total)
     music = procedural_music(total)
-    mixed = loudness_normalize(mix_track(voice_track, music), -14.0)
+    sfx = build_sfx(timeline, total, beats)
+    mixed = mix_track(voice_track, music)
+    n = min(len(mixed), len(sfx))
+    mixed[:n] += sfx[:n] * 0.9
+    mixed = loudness_normalize(mixed, -14.0)
     mix_path = write_wav(project / "assets" / "mix.wav", mixed)
     write_wav(project / "assets" / "voice.wav", voice_track)
 
@@ -162,6 +168,7 @@ def build_assets(project: Path, voice: str | None = None) -> dict:
             scene["end"] = round(timeline[i]["end"] + GAP, 3)
     sb["duration"] = round(total, 3)
     sb["captions"] = captions
+    sb["beats"] = [round(b, 3) for b in beats]
     sb["audio"] = str(mix_path.relative_to(project)).replace("\\", "/")
     write_json(project / "storyboard.json", sb)
     write_json(project / "timeline.json", timeline)

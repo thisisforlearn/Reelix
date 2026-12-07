@@ -22,6 +22,18 @@ def _base(start: float, end: float, transition: str = "fade") -> dict:
     return {"start": round(start, 3), "end": round(end, 3), "transition_in": transition}
 
 
+TRANSITIONS = {
+    "hook": "fade",
+    "chart": "slide_up",
+    "bars3d": "fade",
+    "stats": "slide_up",
+    "cards": "slide_up",
+    "globe": "fade",
+    "quote": "fade",
+    "outro": "fade",
+}
+
+
 def build_storyboard(
     script: dict,
     *,
@@ -37,7 +49,7 @@ def build_storyboard(
     def add(scene: dict, text: str) -> None:
         nonlocal t
         dur = estimate_seconds(text)
-        scene.update(_base(t, t + dur))
+        scene.update(_base(t, t + dur, TRANSITIONS.get(scene.get("kind", ""), "fade")))
         scenes.append(scene)
         t += dur
 
