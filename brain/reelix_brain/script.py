@@ -11,11 +11,27 @@ from typing import Any
 
 
 def _fmt_pct(x: float, digits: int = 1) -> str:
-    return f"{x * 100:.{digits}f}%"
+    v = x * 100
+    if not v == v:  # NaN
+        return "n/a"
+    if abs(v) >= 10_000:
+        return f"{v / 1000:,.1f}k%"
+    if abs(v) >= 1_000:
+        return f"{v:,.0f}%"
+    return f"{v:.{digits}f}%"
 
 
 def _fmt_money(x: float) -> str:
     return f"${x:,.0f}"
+
+
+STRATEGY_LABELS = {
+    "sma_cross": "SMA crossover",
+    "ema_cross": "EMA crossover",
+    "rsi_reversion": "RSI mean reversion",
+    "momentum": "momentum",
+    "breakout": "breakout",
+}
 
 
 def build_finance_script(result: Any, topic: str) -> dict:
@@ -26,10 +42,19 @@ def build_finance_script(result: Any, topic: str) -> dict:
     sharpe = m["sharpe"]
     trades = int(m["trades"])
     symbol = result.symbol
-    strategy = result.strategy.replace("_", " ")
+    raw_strategy = result.strategy or "strategy"
+    strategy = STRATEGY_LABELS.get(raw_strategy, raw_strategy.replace("_", " "))
+
+    equity = result.equity or [1.0]
+    split = max(1, min(len(equity) - 1, int(len(equity) * 0.7))) if len(equity) > 1 else 0
+    is_ret = equity[split] / equity[0] - 1.0 if split else ret
+
     bench_total = m["benchmark_return"]
-    n = max(1, len(result.benchmark))
-    bench_cagr = (max(result.benchmark[-1], 1e-9)) ** (252.0 / n) - 1.0
+    bench = result.benchmark
+    bench_final = bench[-1] if bench else 1.0 + bench_total
+    years = max(len(bench) / 252.0, 1.0)
+    bench_cagr = bench_final ** (1.0 / years) - 1.0
+    bench_cagr = max(-0.99, min(bench_cagr, 10.0))
     final_value = 10000 * (1 + ret)
     bench_value = 10000 * (1 + bench_total)
 
@@ -72,12 +97,12 @@ def build_finance_script(result: Any, topic: str) -> dict:
             },
         },
         {
-            "text": f"In sample it returned {_fmt_pct(ret)}; out of sample, {_fmt_pct(m.get('oos_return', 0.0))}.",
+            "text": f"In sample it returned {_fmt_pct(is_ret)}; out of sample, {_fmt_pct(m.get('oos_return', 0.0))}.",
             "visual": {
                 "kind": "cards",
                 "title": "In vs out of sample",
                 "cards": [
-                    {"title": "In sample", "body": _fmt_pct(ret), "accent": "cyan"},
+                    {"title": "In sample", "body": _fmt_pct(is_ret), "accent": "cyan"},
                     {"title": "Out of sample", "body": _fmt_pct(m.get("oos_return", 0.0)), "accent": "amber"},
                 ],
             },
@@ -92,7 +117,7 @@ def build_finance_script(result: Any, topic: str) -> dict:
         "beats": beats,
         "payoff": payoff,
         "disclaimer": "Not financial advice.",
-        "full_text": " ".join([hook, *[b["text"] for b in beats], payoff]),
+        "full_text": " ".join([hook, *[str(b["text"]) for b in beats], payoff]),
     }
 
 
@@ -139,5 +164,5 @@ def build_essay_script(topic: str, llm) -> dict:
         "beats": beats,
         "payoff": payoff,
         "disclaimer": "",
-        "full_text": " ".join([hook, *[b["text"] for b in beats], payoff]),
+        "full_text": " ".join([hook, *[str(b["text"]) for b in beats], payoff]),
     }

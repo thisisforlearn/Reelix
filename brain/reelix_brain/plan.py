@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from pathlib import Path
 
 from .config import data_dir, load_config
@@ -22,18 +23,31 @@ def detect_kind(topic: str, requested: str) -> str:
     if requested in {"finance", "essay", "facts"}:
         return requested
     lowered = topic.lower()
-    return "finance" if any(h in lowered for h in FINANCE_HINTS) else "facts"
+    if _hits(lowered, FINANCE_HINTS):
+        return "finance"
+    return "facts"
+
+
+def _hits(text: str, hints: tuple[str, ...]) -> bool:
+    for hint in hints:
+        if re.search(rf"\b{re.escape(hint)}(s|es)?\b", text):
+            return True
+    return False
 
 
 def detect_strategy(topic: str) -> str:
     t = topic.lower()
-    if "rsi" in t:
+
+    def has(word: str) -> bool:
+        return re.search(rf"\b{word}\b", t) is not None
+
+    if has("rsi"):
         return "rsi_reversion"
-    if "momentum" in t:
+    if has("momentum"):
         return "momentum"
-    if "breakout" in t:
+    if has("breakout"):
         return "breakout"
-    if "ema" in t:
+    if has("ema"):
         return "ema_cross"
     return "sma_cross"
 
@@ -100,6 +114,19 @@ def finance_script(project: Path, topic: str, cfg: dict) -> tuple[dict, dict]:
     root = data_dir(cfg)
     symbol = pick_symbol(topic, root=root)
     frame = load_symbol(symbol, root=root)
+    if frame.height == 0:
+        raise SystemExit(f"{symbol} has no data rows - pick another symbol")
+    closes = frame["close"].to_numpy()
+    valid = (closes > 0) & (closes == closes)  # positive and not NaN
+    if int(valid.sum()) < 250:
+        raise SystemExit(
+            f"{symbol}: only {int(valid.sum())} positive daily bars - need 250+ for a backtest"
+        )
+    if float(valid.mean()) < 0.99:
+        raise SystemExit(
+            f"{symbol}: {100 * (1 - float(valid.mean())):.1f}% of closes are non-positive "
+            "- this is a macro series, not a price; refusing to pretend it is investable"
+        )
     strategy = detect_strategy(topic)
     spec = get_strategy(strategy)
     finance_cfg = cfg.get("finance", {})
@@ -110,6 +137,7 @@ def finance_script(project: Path, topic: str, cfg: dict) -> tuple[dict, dict]:
         symbol=symbol,
         cost_bps=float(finance_cfg.get("commission_bps", 5.0)),
         slippage_bps=float(finance_cfg.get("slippage_bps", 5.0)),
+        risk_free=float(finance_cfg.get("risk_free", 0.0)),
     )
     chart_result = dataclasses.replace(result, equity=downsample(result.equity))
     script = build_finance_script(chart_result, topic)

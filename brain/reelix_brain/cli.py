@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-gates", action="store_true")
     parser.add_argument("--from-file", action="store_true")
     parser.add_argument("--voice", default=None)
+    parser.add_argument("--audition", action="store_true")
     args = parser.parse_args(argv)
 
     project = Path(args.project)
@@ -39,8 +40,13 @@ def main(argv: list[str] | None = None) -> int:
         from .assets import build_assets
         result = build_assets(project, voice=args.voice)
     elif args.command == "voices":
-        from .tts import VOICES
+        from .tts import VOICES, audition
         result = {"voices": list(VOICES)}
+        if args.audition:
+            paths = audition(project / "assets" / "audition")
+            result["auditions"] = [
+                str(p.relative_to(project)).replace("\\", "/") for p in paths
+            ]
     elif args.command == "finance":
         from .finance_cmd import finance_summary
         result = finance_summary(project, args.topic)

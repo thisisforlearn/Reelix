@@ -76,10 +76,8 @@ def _clean_prices(values: Any) -> np.ndarray:
         return np.ones_like(arr)
     idx = np.where(good, np.arange(arr.size), 0)
     np.maximum.accumulate(idx, out=idx)
-    out = arr[idx]
-    first = int(np.argmax(good))
-    out[:first] = arr[first]
-    return out
+    # forward fill only: the caller drops the prefix before the first valid bar
+    return arr[idx]
 
 
 def _simulate(
@@ -181,6 +179,19 @@ def _oos_return(df: pl.DataFrame, name: str, params: dict, fee: float, oos_split
     return float(equity[-1] - 1.0) if equity.size else 0.0
 
 
+def _periods_per_year(dates: list[str]) -> float:
+    """Bars per calendar year from the real date span (daily equities ~252)."""
+    try:
+        from datetime import date
+
+        d0 = date.fromisoformat(str(dates[0]))
+        d1 = date.fromisoformat(str(dates[-1]))
+        years = max((d1 - d0).days / 365.25, 1.0 / 365.25)
+        return max(len(dates) / years, 1.0)
+    except (ValueError, TypeError, IndexError):
+        return 252.0
+
+
 def run_backtest(
     df: pl.DataFrame,
     name: str,
@@ -190,6 +201,7 @@ def run_backtest(
     cost_bps: float = 5.0,
     slippage_bps: float = 5.0,
     oos_split: float = 0.7,
+    risk_free: float = 0.0,
 ) -> BacktestResult:
     """Run one strategy over one symbol and return equity, trades and metrics."""
     spec = get_strategy(name)
@@ -200,7 +212,16 @@ def run_backtest(
     if frame.height == 0:
         metrics = compute_metrics([], [], [], [])
         metrics["oos_return"] = 0.0
+        metrics["is_return"] = 0.0
         return BacktestResult(symbol=symbol, strategy=name, params=merged, metrics=metrics)
+
+    raw_close = frame["close"].to_numpy().astype(np.float64)
+    valid = np.isfinite(raw_close) & (raw_close > 0)
+    # Drop any prefix before the first real price instead of backfilling it
+    # from the future (that would be look-ahead by construction).
+    first = int(np.argmax(valid)) if valid.any() else 0
+    if first > 0:
+        frame = frame.slice(first)
 
     date_strs = frame["date"].dt.strftime("%Y-%m-%d").to_list()
     open_px = _clean_prices(frame["open"])
@@ -212,8 +233,22 @@ def run_backtest(
     trades = _extract_trades(held, prev, open_px, close_px, fee, date_strs)
     daily_returns = equity[1:] / equity[:-1] - 1.0 if equity.size > 1 else np.array([], dtype=np.float64)
 
-    metrics = compute_metrics(daily_returns, equity, trades, benchmark)
+    metrics = compute_metrics(
+        daily_returns,
+        equity,
+        trades,
+        benchmark,
+        risk_free=risk_free,
+        periods_per_year=_periods_per_year(date_strs),
+        held=held,
+    )
     metrics["oos_return"] = _oos_return(frame, name, merged, fee, oos_split)
+    split = (
+        min(max(int(equity.size * oos_split), 1), equity.size - 1)
+        if equity.size > 1
+        else 0
+    )
+    metrics["is_return"] = float(equity[split] / equity[0] - 1.0) if split else 0.0
 
     return BacktestResult(
         symbol=symbol,

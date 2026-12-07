@@ -222,7 +222,16 @@ def test_metrics_are_sane(bars):
     m = result.metrics
     assert m["total_return"] == pytest.approx(result.equity[-1] - 1.0)
     assert m["benchmark_return"] == pytest.approx(result.benchmark[-1] / result.benchmark[0] - 1.0)
-    assert m["excess_return"] == pytest.approx(m["total_return"] - m["benchmark_return"])
+    # excess_return is annualised (strategy CAGR - benchmark CAGR), not a naive
+    # difference of compounded returns.
+    from datetime import date
+
+    years = max(
+        (date.fromisoformat(result.end) - date.fromisoformat(result.start)).days / 365.25,
+        1 / 365.25,
+    )
+    bench_cagr = result.benchmark[-1] ** (1 / years) - 1
+    assert m["excess_return"] == pytest.approx(m["cagr"] - bench_cagr, rel=0.02)
     assert -1.0 <= m["max_drawdown"] <= 0.0
     assert 0.0 <= m["win_rate"] <= 1.0
     assert 0.0 <= m["exposure"] <= 1.0

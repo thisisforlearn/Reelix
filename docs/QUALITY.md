@@ -48,8 +48,54 @@ all scenes render, captions track the voice, and the finance numbers match
 Three adversarial review rounds are run per release; findings and resolutions are
 recorded here.
 
-### Round 1
-- Rust renderer audit: see `docs/audit-round1-rust.md` summary in the log below.
-- Python brain audit: see `docs/audit-round1-python.md` summary in the log below.
+### Round 1 - 2026-12-07
 
-_(filled in as the audits report; each finding gets fixed and re-tested)_
+Two independent auditors (Rust renderer, Python brain) reviewed the first working build.
+They were instructed to be brutal and default to no praise.
+
+**Fixed after round 1**
+
+| Area | Finding | Resolution |
+|---|---|---|
+| Encoder | piped stderr never drained before `wait()` -> possible deadlock | stderr is drained on its own thread; content is reported on failure |
+| Encoder | audio/video length mismatch aborted renders via `-shortest` | explicit `-t duration` + `apad` |
+| Encoder | failed renders left a half-written `render.mp4` | writes `*.part.mp4`, renames only on success, deletes on failure |
+| Encoder | software fallback produced yuv444p | `-pix_fmt yuv420p` for non-QSV codecs |
+| Renderer | ~100 ms of blank frames at every scene cut | overlapping crossfade envelopes |
+| Renderer | `bg.wgsl` read a different uniform layout than Rust wrote | one canonical `Globals` layout |
+| Renderer | unvalidated storyboard dimensions panicked wgpu | size validation + explicit 1080x1920 guard |
+| Renderer | glyph atlas could silently stop drawing text | 4096 atlas + adapter limits requested |
+| Renderer | 3D bar labels stacked on the centre line | labels projected at their bar, correct side for negatives |
+| Renderer | captions vanished when word timings were missing | plain-text fallback; over-wide words shrink to fit |
+| Renderer | per-frame view creation, allocation, depth store | cached views, reused frame buffer, depth discarded |
+| Text | kerning missing when drawing (measure-only) | kerning applied in both |
+| Text | linear filtering bled glyph edges | half-texel UV inset |
+| Gates | single idle browser connection could hang the gate forever | 30 s read timeout, per-connection errors ignored |
+| CLI | empty topic slug wrote into `out/` itself | `short` fallback; `--type auto` now detects finance topics; `queue --out` honoured |
+| Finance | "in sample" card showed the full-sample return | in-sample return derived from the equity prefix |
+| Finance | empty benchmark crashed the script builder | guarded; benchmark fallback |
+| Finance | unclamped CAGR exponent produced 300-digit percentages | clamped, compact formatting for huge values |
+| Finance | non-positive price series were backtested as fake prices | prefix dropped instead of backfilled; macro series refused with a clear error |
+| Finance | `pick_symbol` matched prose words ("cost" -> COST) | only explicit ALL-CAPS/$ tickers; SPY default |
+| Finance | `excess_return` was a difference of compounded returns | annualised strategy CAGR - benchmark CAGR |
+| Finance | 252-day annualisation for all asset classes | periods-per-year derived from the real date span |
+| Finance | no-loss profit factor / no-downside Sortino were misleading | capped values instead of raw sums / zero |
+| Finance | exposure counted non-zero returns | time held |
+| Finance | `risk_free` config was ignored | threaded through the backtest |
+| JSON | NaN could be serialised into the storyboard | `allow_nan=False` |
+
+**Known and accepted for v1**
+
+- `transition_in` is documented as a fade; other transition names are not implemented.
+- Text layout is recomputed per frame (readback dominates today; caching is a future win).
+- The renderer has no golden-frame tests yet; frame statistics are checked manually.
+- Layout targets 1080x1920 only; other sizes are rejected with a clear error.
+- The review-gate server handles one connection at a time (adequate for a local gate).
+- Web research fetches pages directly; a local embedding model is optional.
+- LLM-written essay/facts scripts require a running llama.cpp server; finance and
+  script-file modes work without one.
+
+### Round 2
+
+_(pending - re-audit of the fixes above)_
+

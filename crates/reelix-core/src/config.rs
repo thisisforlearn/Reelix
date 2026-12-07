@@ -36,7 +36,10 @@ pub struct General {
 
 impl Default for General {
     fn default() -> Self {
-        Self { out_dir: "out".into(), language: "en".into() }
+        Self {
+            out_dir: "out".into(),
+            language: "en".into(),
+        }
     }
 }
 
@@ -110,7 +113,11 @@ pub struct Tts {
 
 impl Default for Tts {
     fn default() -> Self {
-        Self { engine: "kokoro".into(), voice: "af_heart".into(), speed: 1.0 }
+        Self {
+            engine: "kokoro".into(),
+            voice: "af_heart".into(),
+            speed: 1.0,
+        }
     }
 }
 
@@ -123,7 +130,11 @@ pub struct Finance {
 
 impl Default for Finance {
     fn default() -> Self {
-        Self { risk_free: 0.0, commission_bps: 5.0, slippage_bps: 5.0 }
+        Self {
+            risk_free: 0.0,
+            commission_bps: 5.0,
+            slippage_bps: 5.0,
+        }
     }
 }
 

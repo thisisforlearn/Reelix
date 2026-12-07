@@ -22,6 +22,54 @@ from .storyboard import write_json
 GAP = 0.22
 
 
+def _srt_time(t: float) -> str:
+    h = int(t // 3600)
+    m = int((t % 3600) // 60)
+    s = int(t % 60)
+    ms = int(round((t - int(t)) * 1000))
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def write_srt(captions: list[dict], path: Path) -> None:
+    rows: list[str] = []
+    for i, cap in enumerate(captions, 1):
+        rows += [
+            str(i),
+            f"{_srt_time(cap['start'])} --> {_srt_time(cap['end'])}",
+            cap["text"],
+            "",
+        ]
+    path.write_text("\n".join(rows), encoding="utf-8")
+
+
+def write_metadata(project: Path, script: dict, storyboard: dict, kind: str) -> dict:
+    title = (script.get("title") or project.name).strip()
+    if not title.lower().endswith("#shorts"):
+        title = (title[:90] + " #Shorts").strip()
+    disclaimer = script.get("disclaimer", "")
+    tags = ["Shorts", "video", "explainer"]
+    if kind == "finance":
+        tags = ["Shorts", "finance", "stocks", "investing", "backtest", "trading"]
+    description = "\n\n".join(
+        part for part in [
+            script.get("hook", ""),
+            "Made with Reelix - a local-first Shorts studio.",
+            disclaimer,
+            " ".join("#" + t for t in tags),
+        ] if part
+    )
+    meta = {
+        "title": title,
+        "description": description,
+        "tags": tags,
+        "duration": storyboard.get("duration"),
+        "kind": kind,
+        "disclaimer": disclaimer,
+    }
+    write_json(project / "metadata.json", meta)
+    return meta
+
+
 def _split_caption_lines(words: list[dict], max_words: int = 7) -> list[dict]:
     lines: list[list[dict]] = []
     current: list[dict] = []
@@ -39,7 +87,7 @@ def _split_caption_lines(words: list[dict], max_words: int = 7) -> list[dict]:
             {
                 "start": round(float(group[0]["start"]), 3),
                 "end": round(float(group[-1]["end"]), 3),
-                "text": " ".join(w["text"] for w in group),
+                "text": " ".join(str(w["text"]) for w in group),
                 "words": [
                     {
                         "text": w["text"],
@@ -117,10 +165,18 @@ def build_assets(project: Path, voice: str | None = None) -> dict:
     sb["audio"] = str(mix_path.relative_to(project)).replace("\\", "/")
     write_json(project / "storyboard.json", sb)
     write_json(project / "timeline.json", timeline)
+    write_srt(captions, project / "subtitles.srt")
+    meta_path = project / "project.json"
+    if meta_path.is_file():
+        kind = json.loads(meta_path.read_text(encoding="utf-8")).get("kind", "finance")
+    else:
+        kind = "finance" if (project / "finance.json").is_file() else "essay"
+    meta = write_metadata(project, script, sb, kind)
 
     return {
         "audio": sb["audio"],
         "duration": sb["duration"],
         "caption_lines": len(captions),
         "voice": voice,
+        "metadata": meta["title"],
     }

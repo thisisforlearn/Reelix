@@ -34,14 +34,20 @@ impl Fonts {
         mono_p: &std::path::Path,
     ) -> Result<Self> {
         let read = |p: &std::path::Path| -> Result<FontVec> {
-            let bytes = std::fs::read(p).with_context(|| format!("reading font {}", p.display()))?;
+            let bytes =
+                std::fs::read(p).with_context(|| format!("reading font {}", p.display()))?;
             FontVec::try_from_vec(bytes).with_context(|| format!("parsing font {}", p.display()))
         };
         let regular = read(regular_p)?;
         let display = read(display_p).or_else(|_| read(regular_p))?;
         let bold = read(bold_p).or_else(|_| read(regular_p))?;
         let mono = read(mono_p).or_else(|_| read(regular_p))?;
-        Ok(Self { display, bold, regular, mono })
+        Ok(Self {
+            display,
+            bold,
+            regular,
+            mono,
+        })
     }
 
     fn get(&self, id: FontId) -> &FontVec {
@@ -90,7 +96,14 @@ pub enum Align {
 
 impl TextStyle {
     pub fn new(font: FontId, size: f32, color: [f32; 4]) -> Self {
-        Self { font, size, color, line_height: 1.18, max_width: None, align: Align::Left }
+        Self {
+            font,
+            size,
+            color,
+            line_height: 1.18,
+            max_width: None,
+            align: Align::Left,
+        }
     }
     pub fn with_width(mut self, w: f32) -> Self {
         self.max_width = Some(w);
@@ -124,7 +137,9 @@ pub struct TextEngine {
 
 impl TextEngine {
     pub fn new(device: &wgpu::Device, fonts: Fonts) -> Self {
-        let atlas_px = 2048;
+        // 4096^2 R8 = 16 MB: enough for a long video with many sizes. If it ever
+        // fills, text is dropped with a loud warning rather than corrupting frames.
+        let atlas_px = 4096;
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("glyph atlas"),
             size: wgpu::Extent3d {
@@ -163,7 +178,7 @@ impl TextEngine {
 
     /// Debug helper: count non-zero bytes in the glyph atlas.
     pub fn debug_atlas_nonzero(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> u64 {
-        let bytes_per_row = self.atlas_px * 4;
+        let bytes_per_row = self.atlas_px;
         let size = (bytes_per_row * self.atlas_px) as u64;
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("atlas debug"),
@@ -208,8 +223,9 @@ impl TextEngine {
         nz
     }
 
-    pub fn measure(&self, text: &str, font: FontId, size: f32) -> f32 {        let f = self.fonts.get(font);
-        let scaled = f.as_scaled(PxScale::from(size));
+    pub fn measure(&self, text: &str, font: FontId, size: f32) -> f32 {
+        let f = self.fonts.get(font);
+        let scaled = f.as_scaled(PxScale::from(size.round()));
         let mut width = 0.0;
         let mut prev = None;
         for ch in text.chars() {
@@ -223,13 +239,7 @@ impl TextEngine {
         width
     }
 
-    fn glyph(
-        &mut self,
-        queue: &wgpu::Queue,
-        font: FontId,
-        ch: char,
-        size: f32,
-    ) -> Option<Glyph> {
+    fn glyph(&mut self, queue: &wgpu::Queue, font: FontId, ch: char, size: f32) -> Option<Glyph> {
         let size_px = size.round().clamp(1.0, 512.0) as u16;
         let key = (font.index(), ch, size_px);
         if let Some(cached) = self.cache.get(&key) {
@@ -257,7 +267,12 @@ impl TextEngine {
         let gw = bounds.width().ceil() as u32;
         let gh = bounds.height().ceil() as u32;
         if gw == 0 || gh == 0 {
-            let g = Glyph { uv: [0.0; 4], offset: [0.0; 2], size: [0.0; 2], advance };
+            let g = Glyph {
+                uv: [0.0; 4],
+                offset: [0.0; 2],
+                size: [0.0; 2],
+                advance,
+            };
             self.cache.insert(key, Some(g));
             return Some(g);
         }
@@ -284,42 +299,35 @@ impl TextEngine {
             bitmap[idx] = (coverage.clamp(0.0, 1.0) * 255.0) as u8;
         });
 
-        // queue.write_texture wants 256-byte aligned rows; pad when needed.
-        let row_align = 256u32;
-        let padded_w = cw.div_ceil(row_align) * row_align;
-        let upload: Vec<u8> = if padded_w == cw {
-            bitmap
-        } else {
-            let mut padded = vec![0u8; (padded_w * chh) as usize];
-            for row in 0..chh as usize {
-                let src = row * cw as usize;
-                let dst = row * padded_w as usize;
-                padded[dst..dst + cw as usize].copy_from_slice(&bitmap[src..src + cw as usize]);
-            }
-            padded
-        };
-
         queue.write_texture(
             wgpu::ImageCopyTexture {
                 texture: &self.atlas,
                 mip_level: 0,
-                origin: wgpu::Origin3d { x: self.pen_x, y: self.pen_y, z: 0 },
+                origin: wgpu::Origin3d {
+                    x: self.pen_x,
+                    y: self.pen_y,
+                    z: 0,
+                },
                 aspect: wgpu::TextureAspect::All,
             },
-            &upload,
+            &bitmap,
             wgpu::ImageDataLayout {
                 offset: 0,
-                bytes_per_row: Some(padded_w),
+                bytes_per_row: Some(cw),
                 rows_per_image: Some(chh),
             },
-            wgpu::Extent3d { width: cw, height: chh, depth_or_array_layers: 1 },
+            wgpu::Extent3d {
+                width: cw,
+                height: chh,
+                depth_or_array_layers: 1,
+            },
         );
 
         let uv = [
-            (self.pen_x + pad) as f32 / self.atlas_px as f32,
-            (self.pen_y + pad) as f32 / self.atlas_px as f32,
-            (self.pen_x + pad + gw) as f32 / self.atlas_px as f32,
-            (self.pen_y + pad + gh) as f32 / self.atlas_px as f32,
+            (self.pen_x + pad) as f32 / self.atlas_px as f32 + 0.5 / self.atlas_px as f32,
+            (self.pen_y + pad) as f32 / self.atlas_px as f32 + 0.5 / self.atlas_px as f32,
+            (self.pen_x + pad + gw) as f32 / self.atlas_px as f32 - 0.5 / self.atlas_px as f32,
+            (self.pen_y + pad + gh) as f32 / self.atlas_px as f32 - 0.5 / self.atlas_px as f32,
         ];
         let g = Glyph {
             uv,
@@ -377,7 +385,11 @@ impl TextEngine {
     ) -> f32 {
         let lines = self.wrap(text, style);
         let line_h = style.size * style.line_height;
-        let ascent = self.fonts.get(style.font).as_scaled(PxScale::from(style.size)).ascent();
+        let ascent = self
+            .fonts
+            .get(style.font)
+            .as_scaled(PxScale::from(style.size))
+            .ascent();
 
         for (i, line) in lines.iter().enumerate() {
             let width = self.measure(line, style.font, style.size);
@@ -389,7 +401,24 @@ impl TextEngine {
             let baseline = y + ascent + i as f32 * line_h;
             let mut pen = line_x;
 
-            for ch in line.chars() {
+            // Kerning must be computed before drawing: holding the scaled font
+            // borrow across `self.glyph` (which needs &mut self) is impossible.
+            let kerns: Vec<f32> = {
+                let f = self.fonts.get(style.font);
+                let scaled = f.as_scaled(PxScale::from(style.size.round()));
+                let mut prev = None;
+                line.chars()
+                    .map(|ch| {
+                        let gid = scaled.glyph_id(ch);
+                        let k = prev.map(|p| scaled.kern(p, gid)).unwrap_or(0.0);
+                        prev = Some(gid);
+                        k
+                    })
+                    .collect()
+            };
+
+            for (ci, ch) in line.chars().enumerate() {
+                pen += kerns[ci];
                 if let Some(g) = self.glyph(queue, style.font, ch, style.size) {
                     if g.size[0] > 0.0 {
                         let gx = pen + g.offset[0];

@@ -80,6 +80,7 @@ def build_storyboard(
     return storyboard
 
 
-def write_json(path: Path, payload: dict) -> None:
+def write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    # allow_nan=False: the Rust side rejects NaN/Infinity, so fail here instead.
+    path.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")

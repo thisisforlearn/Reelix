@@ -22,31 +22,41 @@ pub fn run(project: &Path, gate: &str, open: bool, port: u16) -> Result<bool> {
 
     let decision = loop {
         let (mut stream, _) = listener.accept()?;
-        let mut reader = BufReader::new(stream.try_clone()?);
+        // Browsers open speculative/idle connections; never block the gate on one.
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+        let Ok(clone) = stream.try_clone() else { continue };
+        let mut reader = BufReader::new(clone);
         let mut request_line = String::new();
-        if reader.read_line(&mut request_line)? == 0 {
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
             continue;
         }
         loop {
             let mut line = String::new();
-            if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
-                break;
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) if line == "\r\n" || line == "\n" => break,
+                Ok(_) => {}
+                Err(_) => break,
             }
         }
         let mut parts = request_line.split_whitespace();
         let method = parts.next().unwrap_or("");
         let path = parts.next().unwrap_or("");
         match (method, path) {
-            ("GET", "/") => respond(&mut stream, 200, "text/html", &page)?,
+            ("GET", "/") => {
+                let _ = respond(&mut stream, 200, "text/html", &page);
+            }
             ("POST", "/approve") => {
-                respond(&mut stream, 200, "text/html", &decision_page(true))?;
+                let _ = respond(&mut stream, 200, "text/html", &decision_page(true));
                 break true;
             }
             ("POST", "/reject") => {
-                respond(&mut stream, 200, "text/html", &decision_page(false))?;
+                let _ = respond(&mut stream, 200, "text/html", &decision_page(false));
                 break false;
             }
-            _ => respond(&mut stream, 404, "text/plain", "not found")?,
+            _ => {
+                let _ = respond(&mut stream, 404, "text/plain", "not found");
+            }
         }
     };
 
@@ -141,8 +151,8 @@ fn decision_page(ok: bool) -> String {
 }
 
 fn read_json(path: &Path) -> Result<serde_json::Value> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(serde_json::from_str(&raw)?)
 }
 
@@ -151,7 +161,13 @@ fn render_page(project: &Path, gate: &str) -> Result<String> {
         "script" => {
             let s = read_json(&project.join("script.json"))?;
             let mut beats = String::new();
-            for (i, b) in s["beats"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            for (i, b) in s["beats"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+            {
                 let kind = b["visual"]["kind"].as_str().unwrap_or("quote");
                 beats.push_str(&format!(
                     "<div class=\"beat\"><span class=\"tag\">{i:02} {}</span><div>{}</div></div>",
@@ -176,7 +192,13 @@ fn render_page(project: &Path, gate: &str) -> Result<String> {
         "storyboard" => {
             let sb = read_json(&project.join("storyboard.json"))?;
             let mut rows = String::new();
-            for (i, sc) in sb["scenes"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            for (i, sc) in sb["scenes"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+            {
                 let start = sc["start"].as_f64().unwrap_or(0.0);
                 let end = sc["end"].as_f64().unwrap_or(0.0);
                 rows.push_str(&format!(
@@ -203,9 +225,36 @@ fn render_page(project: &Path, gate: &str) -> Result<String> {
             );
             Ok(shell("Storyboard", &body))
         }
+        "preview" => {
+            let mut files = String::new();
+            for name in ["preview.mp4", "storyboard.json"] {
+                let p = project.join(name);
+                if p.is_file() {
+                    let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    files.push_str(&format!(
+                        "<tr><td class=\"k\">{}</td><td class=\"mono\">{:.2} MB</td></tr>",
+                        esc(name),
+                        size as f64 / 1_048_576.0
+                    ));
+                }
+            }
+            let body = format!(
+                "<h1>Preview check</h1><p class=\"sub\">This is the 5 second preview. Approve to render the full video.</p>
+                 <div class=\"panel\"><table>{files}</table></div>
+                 <p class=\"muted\">Open <span class=\"mono\">{}</span> in your player to watch it.</p>",
+                esc(&project.join("preview.mp4").display().to_string())
+            );
+            Ok(shell("Preview", &body))
+        }
         "final" => {
             let mut files = String::new();
-            for name in ["render.mp4", "preview.mp4", "cover.png", "subtitles.srt", "metadata.json"] {
+            for name in [
+                "render.mp4",
+                "preview.mp4",
+                "cover.png",
+                "subtitles.srt",
+                "metadata.json",
+            ] {
                 let p = project.join(name);
                 if p.is_file() {
                     let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);

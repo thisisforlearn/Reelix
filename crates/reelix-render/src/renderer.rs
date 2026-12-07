@@ -47,7 +47,12 @@ impl Dynamic {
             usage: usage | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { buffer, capacity, usage, label }
+        Self {
+            buffer,
+            capacity,
+            usage,
+            label,
+        }
     }
 
     fn upload<T: Pod>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, data: &[T]) {
@@ -81,7 +86,9 @@ pub struct Renderer {
     bind_group: wgpu::BindGroup,
     text_engine: TextEngine,
     target: wgpu::Texture,
+    color_view: wgpu::TextureView,
     depth: wgpu::Texture,
+    depth_view: wgpu::TextureView,
     readback: wgpu::Buffer,
     padded_row: u32,
     shapes: Dynamic,
@@ -142,7 +149,10 @@ impl Renderer {
             label: Some("globals bg"),
             layout: &bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals.as_entire_binding(),
+                },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&text_engine.view),
@@ -280,7 +290,10 @@ impl Renderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: true,
@@ -294,7 +307,11 @@ impl Renderer {
 
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("frame target"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -305,7 +322,11 @@ impl Renderer {
 
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -313,6 +334,9 @@ impl Renderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
+
+        let color_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
 
         let unpadded = width * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -330,7 +354,8 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        gpu.queue.write_buffer(&cube, 0, bytemuck::cast_slice(&CUBE));
+        gpu.queue
+            .write_buffer(&cube, 0, bytemuck::cast_slice(&CUBE));
 
         Ok(Self {
             width,
@@ -343,7 +368,9 @@ impl Renderer {
             bind_group,
             text_engine,
             target,
+            color_view,
             depth,
+            depth_view,
             readback,
             padded_row,
             shapes: Dynamic::new(device, "shape instances", wgpu::BufferUsages::VERTEX),
@@ -355,7 +382,8 @@ impl Renderer {
         })
     }
 
-    pub fn render_frame(&mut self, sb: &Storyboard, time: f64) -> Result<Vec<u8>> {
+    /// Render one frame into `out` as tightly packed RGBA (reused across frames).
+    pub fn render_frame(&mut self, sb: &Storyboard, time: f64, out: &mut Vec<u8>) -> Result<()> {
         let frame = Painter::paint(&mut self.text_engine, &self.gpu.queue, sb, time);
 
         let globals = Globals {
@@ -366,11 +394,16 @@ impl Renderer {
             camera: frame.camera_eye.to_array(),
             _pad2: 0.0,
         };
-        self.gpu.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        self.gpu
+            .queue
+            .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
-        self.shapes.upload(&self.gpu.device, &self.gpu.queue, &frame.draw.shapes);
-        self.texts.upload(&self.gpu.device, &self.gpu.queue, &frame.draw.text);
-        self.bars.upload(&self.gpu.device, &self.gpu.queue, &frame.draw.bars);
+        self.shapes
+            .upload(&self.gpu.device, &self.gpu.queue, &frame.draw.shapes);
+        self.texts
+            .upload(&self.gpu.device, &self.gpu.queue, &frame.draw.text);
+        self.bars
+            .upload(&self.gpu.device, &self.gpu.queue, &frame.draw.bars);
 
         if std::env::var_os("REELIX_DEBUG").is_some() {
             eprintln!(
@@ -380,7 +413,10 @@ impl Renderer {
                 frame.draw.bars.len()
             );
             if let Some(v) = frame.draw.text.first() {
-                eprintln!("[reelix] text0 pos={:?} uv={:?} color={:?}", v.pos, v.uv, v.color);
+                eprintln!(
+                    "[reelix] text0 pos={:?} uv={:?} color={:?}",
+                    v.pos, v.uv, v.color
+                );
             }
             if self.frame_index == 0 {
                 let nz = self
@@ -390,17 +426,17 @@ impl Renderer {
             }
         }
 
-        let color_view = self.target.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = self.depth.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
             .gpu
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color_view,
+                    view: &self.color_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -408,10 +444,10 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
+                    view: &self.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 }),
@@ -458,7 +494,11 @@ impl Renderer {
                     rows_per_image: Some(self.height),
                 },
             },
-            wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: 1 },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
         );
         self.gpu.queue.submit([encoder.finish()]);
 
@@ -468,10 +508,13 @@ impl Renderer {
             let _ = tx.send(res);
         });
         self.gpu.device.poll(wgpu::Maintain::Wait);
-        rx.recv().context("readback channel closed")?.context("readback map failed")?;
+        rx.recv()
+            .context("readback channel closed")?
+            .context("readback map failed")?;
 
         let mapped = slice.get_mapped_range();
-        let mut out = Vec::with_capacity((self.width * self.height * 4) as usize);
+        out.clear();
+        out.reserve((self.width * self.height * 4) as usize);
         let row_bytes = (self.width * 4) as usize;
         for y in 0..self.height as usize {
             let start = y * self.padded_row as usize;
@@ -481,15 +524,7 @@ impl Renderer {
         self.readback.unmap();
 
         self.frame_index += 1;
-        Ok(out)
-    }
-
-    pub fn dimensions(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    pub fn adapter_name(&self) -> &str {
-        &self.gpu.adapter_info.name
+        Ok(())
     }
 }
 
@@ -503,7 +538,8 @@ fn no_depth_state() -> wgpu::DepthStencilState {
     }
 }
 
-fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(src.into()),
     })

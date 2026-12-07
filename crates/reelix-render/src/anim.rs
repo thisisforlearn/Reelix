@@ -30,13 +30,6 @@ pub fn ease_out_back(x: f32) -> f32 {
     1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
 }
 
-/// Fade in over `in_d`, hold, fade out over `out_d`.
-pub fn envelope(t: f32, start: f32, end: f32, in_d: f32, out_d: f32) -> f32 {
-    let a = ((t - start) / in_d.max(0.001)).clamp(0.0, 1.0);
-    let b = ((end - t) / out_d.max(0.001)).clamp(0.0, 1.0);
-    a.min(b)
-}
-
 /// A staggered reveal: element i appears after i * stagger.
 pub fn stagger(t: f32, i: usize, stagger: f32, dur: f32) -> f32 {
     ease_out_cubic(((t - i as f32 * stagger) / dur.max(0.001)).clamp(0.0, 1.0))

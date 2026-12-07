@@ -41,6 +41,8 @@ def compute_metrics(
     trades,
     benchmark_equity,
     risk_free: float = 0.0,
+    periods_per_year: float = TRADING_DAYS,
+    held=None,
 ) -> dict[str, float]:
     """Summarise a backtest.
 
@@ -61,7 +63,8 @@ def compute_metrics(
 
     trade_list = list(trades or [])
     n_bars = max(0, eq.size - 1)
-    years = n_bars / TRADING_DAYS
+    ppy = max(float(periods_per_year), 1.0)
+    years = n_bars / ppy
 
     total_return = float(eq[-1] / eq[0] - 1.0)
     if years > 0 and eq[-1] > 0:
@@ -73,12 +76,16 @@ def compute_metrics(
 
     if rets.size > 1:
         std = float(rets.std(ddof=1))
-        vol = std * math.sqrt(TRADING_DAYS)
-        mean_excess = float(rets.mean()) - risk_free / TRADING_DAYS
-        sharpe = mean_excess / std * math.sqrt(TRADING_DAYS) if std > 0 else 0.0
+        vol = std * math.sqrt(ppy)
+        mean_excess = float(rets.mean()) - risk_free / ppy
+        sharpe = mean_excess / std * math.sqrt(ppy) if std > 0 else 0.0
         downside = np.minimum(rets, 0.0)
         downside_std = float(math.sqrt(float(np.mean(downside**2))))
-        sortino = mean_excess / downside_std * math.sqrt(TRADING_DAYS) if downside_std > 0 else 0.0
+        if downside_std > 0:
+            sortino = mean_excess / downside_std * math.sqrt(ppy)
+        else:
+            # no downside at all: a perfect monotone winner must not rank as 0
+            sortino = 99.0 if mean_excess > 0 else 0.0
     else:
         vol = sharpe = sortino = 0.0
 
@@ -97,9 +104,13 @@ def compute_metrics(
     if gross_loss > 0:
         profit_factor = gross_profit / gross_loss
     else:
-        profit_factor = gross_profit if gross_profit > 0 else 0.0
+        # no losing trade: cap it, never report gross profit as if it were a ratio
+        profit_factor = 99.0 if gross_profit > 0 else 0.0
 
-    if n_bars > 0 and trade_list:
+    if held is not None:
+        h = _vec(held)
+        exposure = float(np.mean(h)) if h.size else 0.0
+    elif n_bars > 0 and trade_list:
         exposure = float(sum(max(getattr(t, "bars", 0), 0) for t in trade_list) / n_bars)
     elif n_bars > 0:
         exposure = float(np.mean(rets != 0.0)) if rets.size else 0.0
@@ -108,7 +119,12 @@ def compute_metrics(
     exposure = min(1.0, max(0.0, exposure))
 
     benchmark_return = float(bench[-1] / bench[0] - 1.0) if bench.size and bench[0] != 0 else 0.0
-    excess_return = total_return - benchmark_return
+    if bench.size > 1 and bench[0] > 0 and bench[-1] > 0 and years > 0:
+        bench_cagr = float((bench[-1] / bench[0]) ** (1.0 / years) - 1.0)
+    else:
+        bench_cagr = 0.0
+    # compare like with like: annualised strategy vs annualised benchmark
+    excess_return = cagr - bench_cagr
 
     if rets.size:
         var95 = float(np.percentile(rets, 5))

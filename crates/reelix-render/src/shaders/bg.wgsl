@@ -1,10 +1,10 @@
-struct Uniforms {
+struct Globals {
+    resolution: vec2<f32>,
     time: f32,
-    progress: f32,
-    pad: vec2<f32>,
+    _pad: f32,
 };
 
-@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(0) var<uniform> g: Globals;
 
 struct VOut {
     @builtin(position) pos: vec4<f32>,
@@ -39,19 +39,20 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
 
     // soft glow behind the subject area
     let d = distance(uv, vec2<f32>(0.5, 0.42));
-    let glow = smoothstep(0.55, 0.0, d);
+    let glow = 1.0 - smoothstep(0.0, 0.55, d);
     col += glow * vec3<f32>(0.02, 0.07, 0.10);
 
-    // slow sweep of light
-    let sweep = smoothstep(0.25, 0.0, abs(uv.x - fract(u.time * 0.05) * 1.4 + 0.2));
+    // slow sweep of light (time comes from the shared Globals layout)
+    let sweep_x = fract(g.time * 0.05) * 1.4 - 0.2;
+    let sweep = 1.0 - smoothstep(0.0, 0.25, abs(uv.x - sweep_x));
     col += sweep * vec3<f32>(0.01, 0.03, 0.05);
 
     // film grain
-    let grain = (hash21(uv * vec2<f32>(1920.0, 1080.0) + u.time) - 0.5) * 0.025;
+    let grain = (hash21(uv * vec2<f32>(1920.0, 1080.0) + g.time) - 0.5) * 0.025;
     col += grain;
 
     // vignette
-    let vig = smoothstep(0.95, 0.25, distance(uv, vec2<f32>(0.5)));
+    let vig = 1.0 - smoothstep(0.25, 0.95, distance(uv, vec2<f32>(0.5)));
     col *= mix(0.65, 1.0, vig);
 
     return vec4<f32>(col, 1.0);

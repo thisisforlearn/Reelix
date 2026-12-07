@@ -57,7 +57,16 @@ pub struct Project {
 impl Project {
     pub fn new(name: impl Into<String>, kind: ProjectKind, topic: impl Into<String>) -> Self {
         let mut stages = BTreeMap::new();
-        for stage in ["research", "script", "storyboard", "voice", "visuals", "audio", "render", "package"] {
+        for stage in [
+            "research",
+            "script",
+            "storyboard",
+            "voice",
+            "visuals",
+            "audio",
+            "render",
+            "package",
+        ] {
             stages.insert(stage.to_string(), StageState::Pending);
         }
         Self {

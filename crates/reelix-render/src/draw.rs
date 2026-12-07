@@ -31,12 +31,6 @@ impl DrawList {
         Self::default()
     }
 
-    pub fn clear(&mut self) {
-        self.shapes.clear();
-        self.text.clear();
-        self.bars.clear();
-    }
-
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4], radius: f32) {
         self.shapes.push(ShapeVertex {
             rect: [x, y, w, h],
@@ -97,8 +91,17 @@ impl DrawList {
         }
     }
 
-    /// Dashed horizontal rule.
-    pub fn dashed_h(&mut self, x: f32, y: f32, w: f32, dash: f32, gap: f32, color: [f32; 4], thick: f32) {
+    /// Dashed horizontal rule. `dash_gap` is (dash length, gap length).
+    pub fn dashed_h(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        dash_gap: (f32, f32),
+        color: [f32; 4],
+        thick: f32,
+    ) {
+        let (dash, gap) = dash_gap;
         let mut cursor = x;
         while cursor < x + w {
             let seg = dash.min(x + w - cursor);
@@ -109,12 +112,11 @@ impl DrawList {
 
     pub fn bar(&mut self, center: Vec3, size: Vec3, color: [f32; 4]) {
         // the cube spans -1..1, so half of the wanted extent
-        let model = Mat4::from_scale_rotation_translation(
-            size * 0.5,
-            glam::Quat::IDENTITY,
-            center,
-        );
-        self.bars.push(BarInstance { model: model.to_cols_array_2d(), color });
+        let model = Mat4::from_scale_rotation_translation(size * 0.5, glam::Quat::IDENTITY, center);
+        self.bars.push(BarInstance {
+            model: model.to_cols_array_2d(),
+            color,
+        });
     }
 }
 
@@ -138,8 +140,12 @@ const fn cube() -> [[f32; 6]; 36] {
         [[1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, -1.0]],
     ];
     let normals = [
-        [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
-        [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0],
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
     ];
     let mut out = [[0.0; 6]; 36];
     let mut k = 0;

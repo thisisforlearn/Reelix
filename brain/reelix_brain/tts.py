@@ -79,7 +79,7 @@ def _load():
                 f"Kokoro model files not found in {models_dir()} "
                 f"(need {MODEL_FILENAME} and {VOICES_FILENAME})"
             )
-        from kokoro_onnx import Kokoro
+        from kokoro_onnx import Kokoro  # pyright: ignore[reportMissingImports]
 
         _kokoro = Kokoro(str(model_path()), str(voices_path()))
     return _kokoro

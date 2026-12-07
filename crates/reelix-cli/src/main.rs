@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 mod preview;
 
 #[derive(Parser)]
-#[command(name = "reelix", version, about = "Local-first 9:16 Shorts studio for the Intel iGPU")]
+#[command(
+    name = "reelix",
+    version,
+    about = "Local-first 9:16 Shorts studio for the Intel iGPU"
+)]
 struct Cli {
     /// Project root (defaults to the current directory).
     #[arg(long, global = true, default_value = ".")]
@@ -25,7 +29,7 @@ enum Cmd {
         /// Topic, or a path to a script file with --script.
         input: String,
         /// finance | essay | facts | auto
-        #[arg(long, default_value = "auto")]
+        #[arg(long = "type", default_value = "auto")]
         kind: String,
         #[arg(long)]
         style: Option<String>,
@@ -52,7 +56,11 @@ enum Cmd {
         out: Option<PathBuf>,
     },
     /// Audition the available TTS voices.
-    Voices,
+    Voices {
+        /// Synthesize the same line with the 4 candidate voices.
+        #[arg(long)]
+        audition: bool,
+    },
     /// Show a review gate (script | storyboard | final) for an existing project.
     Preview {
         project: PathBuf,
@@ -71,20 +79,34 @@ fn main() -> Result<()> {
     let root = cli.root;
     match cli.cmd {
         Cmd::Doctor => doctor(&root),
-        Cmd::Make { input, kind, style, fps, no_gates, dry_run } => {
-            make(&root, &input, &kind, style, fps, no_gates, dry_run)
-        }
+        Cmd::Make {
+            input,
+            kind,
+            style,
+            fps,
+            no_gates,
+            dry_run,
+        } => make(&root, &input, &kind, style, fps, no_gates, dry_run, None),
         Cmd::Render { project, preview } => render(&root, &project, preview),
         Cmd::Queue { file, out } => queue(&root, &file, out),
-        Cmd::Voices => {
+        Cmd::Voices { audition } => {
             let brain = reelix_bridge::Brain::new(&root);
-            let out = brain.run("voices", &root, &[])?;
+            let extra: Vec<&str> = if audition { vec!["--audition"] } else { vec![] };
+            let out = brain.run("voices", &root, &extra)?;
             println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())
         }
-        Cmd::Preview { project, gate, no_open, port } => {
+        Cmd::Preview {
+            project,
+            gate,
+            no_open,
+            port,
+        } => {
             let approved = preview::run(&project, &gate, !no_open, port)?;
-            println!("gate {gate}: {}", if approved { "approved" } else { "rejected" });
+            println!(
+                "gate {gate}: {}",
+                if approved { "approved" } else { "rejected" }
+            );
             Ok(())
         }
     }
@@ -103,7 +125,10 @@ fn doctor(root: &Path) -> Result<()> {
         Err(e) => println!("  [fail] GPU       {e}"),
     }
 
-    match std::process::Command::new("ffmpeg").arg("-version").output() {
+    match std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+    {
         Ok(out) => {
             let text = String::from_utf8_lossy(&out.stdout);
             let first = text.lines().next().unwrap_or("ffmpeg").to_string();
@@ -113,11 +138,19 @@ fn doctor(root: &Path) -> Result<()> {
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .unwrap_or_default();
             let qsv = encoders.contains("h264_qsv");
-            println!("  [{}] FFmpeg    {}", if qsv { "ok" } else { "warn" }, first);
+            println!(
+                "  [{}] FFmpeg    {}",
+                if qsv { "ok" } else { "warn" },
+                first
+            );
             println!(
                 "  [{}] QSV       {}",
                 if qsv { "ok" } else { "warn" },
-                if qsv { "h264_qsv available" } else { "h264_qsv missing - will fall back to libx264" }
+                if qsv {
+                    "h264_qsv available"
+                } else {
+                    "h264_qsv missing - will fall back to libx264"
+                }
             );
         }
         Err(_) => println!("  [fail] FFmpeg    not found on PATH"),
@@ -127,7 +160,10 @@ fn doctor(root: &Path) -> Result<()> {
     if brain.available() {
         println!("  [ok]   Python    {}", brain.python().display());
     } else {
-        println!("  [fail] Python    venv missing at {}", brain.python().display());
+        println!(
+            "  [fail] Python    venv missing at {}",
+            brain.python().display()
+        );
     }
 
     let fonts = root.join(&cfg.paths.fonts_dir);
@@ -135,7 +171,10 @@ fn doctor(root: &Path) -> Result<()> {
         let n = std::fs::read_dir(&fonts)?.filter(|e| e.is_ok()).count();
         println!("  [ok]   Fonts     {n} file(s) in {}", fonts.display());
     } else {
-        println!("  [warn] Fonts     {} missing (system fonts will be used)", fonts.display());
+        println!(
+            "  [warn] Fonts     {} missing (system fonts will be used)",
+            fonts.display()
+        );
     }
 
     let data = PathBuf::from(&cfg.paths.data_dir);
@@ -170,7 +209,12 @@ fn slug(s: &str) -> String {
             out.push('-');
         }
     }
-    out.trim_matches('-').chars().take(48).collect()
+    let trimmed: String = out.trim_matches('-').chars().take(48).collect();
+    if trimmed.is_empty() {
+        "short".to_string()
+    } else {
+        trimmed
+    }
 }
 
 fn make(
@@ -181,26 +225,42 @@ fn make(
     fps: Option<u32>,
     no_gates: bool,
     dry_run: bool,
+    out_base: Option<&Path>,
 ) -> Result<()> {
     let cfg = config(root)?;
-    let kind: ProjectKind = if kind == "auto" {
-        ProjectKind::Finance
-    } else {
-        kind.parse()?
-    };
     let is_script = input.ends_with(".md") || input.ends_with(".txt");
     let topic = if is_script {
         std::fs::read_to_string(input).with_context(|| format!("reading script {input}"))?
     } else {
         input.to_string()
     };
+    let kind: ProjectKind = if kind == "auto" {
+        let t = topic.to_lowercase();
+        const FINANCE_HINTS: [&str; 12] = [
+            "stock", "market", "backtest", "strategy", "sma", "ema", "rsi", "trade", "invest",
+            "bond", "index", "sharpe",
+        ];
+        if FINANCE_HINTS.iter().any(|h| t.contains(h)) {
+            ProjectKind::Finance
+        } else {
+            ProjectKind::Facts
+        }
+    } else {
+        kind.parse()?
+    };
 
     let name = slug(if is_script {
-        Path::new(input).file_stem().and_then(|s| s.to_str()).unwrap_or("short")
+        Path::new(input)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("short")
     } else {
         input
     });
-    let project_dir = root.join(&cfg.general.out_dir).join(&name);
+    let base = out_base
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| root.join(&cfg.general.out_dir));
+    let project_dir = base.join(&name);
     std::fs::create_dir_all(&project_dir)?;
 
     let project = Project::new(&name, kind, &topic);
@@ -216,9 +276,9 @@ fn make(
         "--style".into(),
         style.unwrap_or_else(|| cfg.render.style.clone()),
     ];
-    if fps.is_some() {
+    if let Some(f) = fps {
         extra.push("--fps".into());
-        extra.push(fps.unwrap().to_string());
+        extra.push(f.to_string());
     }
     if no_gates {
         extra.push("--no-gates".into());
@@ -238,8 +298,18 @@ fn make(
     pb.set_message("brain: research + script + storyboard");
     let plan = brain.run("plan", &project_dir, &extra_refs)?;
     pb.inc(1);
-    println!("  script: {}", plan.get("script_path").and_then(|v| v.as_str()).unwrap_or("-"));
-    println!("  scenes: {}", plan.get("scene_count").and_then(|v| v.as_u64()).unwrap_or(0));
+    println!(
+        "  script: {}",
+        plan.get("script_path")
+            .and_then(|v| v.as_str())
+            .unwrap_or("-")
+    );
+    println!(
+        "  scenes: {}",
+        plan.get("scene_count")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+    );
 
     if dry_run {
         pb.finish_with_message("dry run complete");
@@ -261,15 +331,21 @@ fn make(
 
     pb.set_message("render: 5s preview");
     render_project(root, &project_dir, true, &cfg, fps)?;
-    if !no_gates && !preview::run(&project_dir, "final", true, 0)? {
-        anyhow::bail!("final preview rejected at the review gate");
+    if !no_gates && !preview::run(&project_dir, "preview", true, 0)? {
+        anyhow::bail!("preview rejected at the review gate");
     }
 
     pb.set_message("render: full video");
     render_project(root, &project_dir, false, &cfg, fps)?;
+    if !no_gates && !preview::run(&project_dir, "final", true, 0)? {
+        anyhow::bail!("final render rejected at the review gate");
+    }
     pb.inc(1);
 
-    pb.finish_with_message(format!("done: {}", project_dir.join("render.mp4").display()));
+    pb.finish_with_message(format!(
+        "done: {}",
+        project_dir.join("render.mp4").display()
+    ));
     Ok(())
 }
 
@@ -288,11 +364,39 @@ fn render_project(
     let storyboard_path = project.join("storyboard.json");
     let sb = reelix_core::Storyboard::load(&storyboard_path)
         .with_context(|| format!("loading {}", storyboard_path.display()))?;
+
+    if sb.width == 0 || sb.height == 0 || sb.width % 2 != 0 || sb.height % 2 != 0 {
+        anyhow::bail!(
+            "invalid storyboard size {}x{}: width and height must be positive and even",
+            sb.width,
+            sb.height
+        );
+    }
+    // Layout constants are tuned for the vertical 1080x1920 canvas.
+    if sb.width != 1080 || sb.height != 1920 {
+        anyhow::bail!(
+            "this version lays out for 1080x1920 only (got {}x{})",
+            sb.width,
+            sb.height
+        );
+    }
+    if sb.duration <= 0.0 {
+        anyhow::bail!("storyboard duration must be positive");
+    }
+
     let fps = fps_override.unwrap_or(sb.fps.max(1));
-    let duration = if preview { sb.duration.min(5.0) } else { sb.duration };
+    let duration = if preview {
+        sb.duration.min(5.0)
+    } else {
+        sb.duration
+    };
     let total = (duration * fps as f64).ceil() as u64;
 
-    let audio = sb.audio.as_ref().map(|a| project.join(a)).filter(|p| p.is_file());
+    let audio = sb
+        .audio
+        .as_ref()
+        .map(|a| project.join(a))
+        .filter(|p| p.is_file());
     let out = project.join(if preview { "preview.mp4" } else { "render.mp4" });
 
     let fonts_dir = root.join(&cfg.paths.fonts_dir);
@@ -305,6 +409,7 @@ fn render_project(
         codec: &cfg.render.codec,
         bitrate: &cfg.render.bitrate,
         audio: audio.as_deref(),
+        duration,
     })?;
 
     let pb = ProgressBar::new(total);
@@ -314,9 +419,10 @@ fn render_project(
             .progress_chars("█▓▒░ "),
     );
 
+    let mut frame: Vec<u8> = Vec::with_capacity((sb.width * sb.height * 4) as usize);
     for i in 0..total {
         let t = i as f64 / fps as f64;
-        let frame = renderer.render_frame(&sb, t)?;
+        renderer.render_frame(&sb, t, &mut frame)?;
         encoder.write_frame(&frame)?;
         pb.inc(1);
     }
@@ -328,14 +434,17 @@ fn render_project(
 
 fn queue(root: &Path, file: &Path, out: Option<PathBuf>) -> Result<()> {
     let text = std::fs::read_to_string(file)?;
-    let topics: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let topics: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
     println!("queue: {} topic(s)", topics.len());
+    let base = out.unwrap_or_else(|| root.join("out"));
     for (i, topic) in topics.iter().enumerate() {
         println!("\n[{}/{}] {topic}", i + 1, topics.len());
-        make(root, topic, "auto", None, None, true, false)?;
+        make(root, topic, "auto", None, None, true, false, Some(&base))?;
     }
-    if let Some(out) = out {
-        println!("outputs are under {}", out.display());
-    }
+    println!("outputs are under {}", base.display());
     Ok(())
 }

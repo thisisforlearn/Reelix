@@ -32,7 +32,13 @@ def hf_dir() -> Path:
     return find_root(Path(__file__).parent) / "models" / "hf"
 
 
+_model = None
+
+
 def _load_whisper():
+    global _model
+    if _model is not None:
+        return _model
     hf_home = hf_dir()
     hub_cache = hf_home / "hub"
     hub_cache.mkdir(parents=True, exist_ok=True)
@@ -42,12 +48,13 @@ def _load_whisper():
 
     from faster_whisper import WhisperModel
 
-    return WhisperModel(
+    _model = WhisperModel(
         WHISPER_MODEL,
         device="cpu",
         compute_type="int8",
         download_root=str(hub_cache),
     )
+    return _model
 
 
 def _subwords(word: str) -> list[str]:
@@ -74,6 +81,10 @@ def _whisper_words(audio_wav: Path) -> list[tuple[str, float, float]]:
     return words
 
 
+def _f(x: float | None) -> float:
+    return 0.0 if x is None else float(x)
+
+
 def _interpolate(
     starts: list[float | None],
     ends: list[float | None],
@@ -90,8 +101,10 @@ def _interpolate(
         j = i
         while j < n and starts[j] is None:
             j += 1
-        left = ends[i - 1] if i > 0 and ends[i - 1] is not None else 0.0
-        right = starts[j] if j < n and starts[j] is not None else duration
+        prev_end = ends[i - 1] if i > 0 else None
+        next_start = starts[j] if j < n else None
+        left = float(prev_end) if prev_end is not None else 0.0
+        right = float(next_start) if next_start is not None else duration
         span = max(right - left, 1e-3)
         total = sum(weights[i:j]) or float(j - i)
         cursor = left
@@ -152,8 +165,8 @@ def _align_to_text(
     for token, subs in zip(tokens, token_subs):
         if not subs:
             continue
-        start = min(float(sub_starts[cursor + k]) for k in range(len(subs)))
-        end = max(float(sub_ends[cursor + k]) for k in range(len(subs)))
+        start = min(_f(sub_starts[cursor + k]) for k in range(len(subs)))
+        end = max(_f(sub_ends[cursor + k]) for k in range(len(subs)))
         result.append({"text": token, "start": start, "end": end})
         cursor += len(subs)
     return _sanitize(result, duration)

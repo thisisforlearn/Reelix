@@ -21,7 +21,6 @@ Nothing here ever writes to the data tree.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import threading
@@ -41,7 +40,7 @@ _TREE_DIRS = (
 
 _CSV_COLUMNS = ["TICKER", "PER", "DATE", "TIME", "OPEN", "HIGH", "LOW", "CLOSE", "VOL", "OPENINT"]
 
-_SCHEMA: dict[str, pl.DataType] = {
+_SCHEMA = {
     "date": pl.Datetime,
     "open": pl.Float64,
     "high": pl.Float64,
@@ -270,29 +269,32 @@ def _load_frame(path: Path) -> pl.DataFrame:
 def pick_symbol(topic: str, root: Path = DATA_ROOT) -> str:
     """Pick a symbol for a video topic.
 
-    If the topic text mentions a ticker that exists in the data tree, that
-    ticker is used (first mention wins).  Otherwise a liquid US name is chosen
-    deterministically from a stable hash of the topic.
+    Only explicit mentions are trusted: ``$AAPL`` or an ALL-CAPS ticker of at
+    least two characters.  Prose words like "cost" or "cat" must never silently
+    become Costco or Caterpillar.  Without a ticker we default to the S&P 500
+    ETF (SPY), not a hash-picked single stock.
     """
     text = str(topic or "")
     seen: set[str] = set()
     for match in _TOKEN_RE.findall(text):
         token = match.upper()
-        if token in seen or token in _STOPWORDS:
+        if token in seen or token in _STOPWORDS or len(token) < 2:
             continue
         seen.add(token)
+        if not (match.isupper() or match.startswith("$")):
+            continue
         path = _resolve(token, root)
         if path is not None:
             ticker = _read_ticker(path)
             if ticker:
                 return ticker
 
-    digest = int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
-    available = [sym for sym in _LIQUID_US if _resolve(sym, root) is not None]
-    if available:
-        return available[digest % len(available)]
+    for default in ("SPY.US", "QQQ.US"):
+        path = _resolve(default, root)
+        if path is not None:
+            return _read_ticker(path) or default
 
     symbols = list_symbols(root)
     if not symbols:
         raise KeyError(f"no symbols found under {root}")
-    return symbols[digest % len(symbols)]
+    return sorted(symbols)[0]
