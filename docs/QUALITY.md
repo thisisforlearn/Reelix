@@ -141,4 +141,17 @@ A third auditor verified the round-2 fixes one by one and scanned for critical r
   `reelix-render`; the auto-kind heuristic now handles plurals ("strategies").
 - **Verdict: shippable as a local v1.**
 
+### Post-review hardening - 2026-12-07
+
+Found while actually using the shipped binary on this machine (16 GB shared with the iGPU):
+
+- `OpenBLAS error: Memory allocation still failed` when free RAM is low -> BLAS/OpenMP threads
+  are capped at 2 in the Python bridge and in `scripts/env.ps1`.
+- ffmpeg/Quick Sync can fail with `Cannot allocate memory` under the same pressure -> encoder
+  errors now include a low-memory hint (and still surface ffmpeg's own message).
+- `llama-server.exe` was not on PATH -> new `reelix llm` command starts the locally built
+  server with the configured model, `-ngl 99` and `--reasoning off`.
+- `examples/topics.txt` and `examples/script.md` added so the README commands run as written.
+
+
 

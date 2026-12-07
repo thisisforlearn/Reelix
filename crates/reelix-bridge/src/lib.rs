@@ -37,8 +37,8 @@ impl Brain {
                 self.python().display()
             );
         }
-        let output = Command::new(self.python())
-            .arg("-m")
+        let mut cmd = Command::new(self.python());
+        cmd.arg("-m")
             .arg("reelix_brain.cli")
             .arg(command)
             .arg("--project")
@@ -46,7 +46,20 @@ impl Brain {
             .args(extra)
             .current_dir(&self.root)
             .env("PYTHONPATH", self.root.join("brain"))
-            .env("PYTHONUTF8", "1")
+            .env("PYTHONUTF8", "1");
+        // 16 GB is shared with the iGPU: uncapped BLAS threads exhaust memory
+        // ("OpenBLAS error: Memory allocation still failed").
+        for key in [
+            "OPENBLAS_NUM_THREADS",
+            "OMP_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+        ] {
+            if std::env::var_os(key).is_none() {
+                cmd.env(key, "2");
+            }
+        }
+        let output = cmd
             .output()
             .with_context(|| format!("running brain command {command}"))?;
 

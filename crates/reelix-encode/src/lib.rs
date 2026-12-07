@@ -28,6 +28,15 @@ fn part_path(out: &Path) -> PathBuf {
     out.with_file_name(format!("{stem}.part.{ext}"))
 }
 
+fn memory_hint(log: &str) -> &'static str {
+    let lower = log.to_lowercase();
+    if lower.contains("cannot allocate memory") || lower.contains("out of memory") {
+        "\n[hint] the machine is low on RAM (16 GB is shared with the iGPU). Close other apps and retry."
+    } else {
+        ""
+    }
+}
+
 pub struct FfmpegEncoder {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -132,8 +141,9 @@ impl FfmpegEncoder {
                 .unwrap_or_default();
             let _ = std::fs::remove_file(&self.part);
             bail!(
-                "writing frame to ffmpeg failed ({err}); ffmpeg said: {}",
-                log.trim()
+                "writing frame to ffmpeg failed ({err}); ffmpeg said: {}{}",
+                log.trim(),
+                memory_hint(&log)
             );
         }
         Ok(())
@@ -149,7 +159,12 @@ impl FfmpegEncoder {
             .unwrap_or_default();
         if !status.success() {
             let _ = std::fs::remove_file(&self.part);
-            bail!("ffmpeg failed ({}): {}", status, err.trim());
+            bail!(
+                "ffmpeg failed ({}): {}{}",
+                status,
+                err.trim(),
+                memory_hint(&err)
+            );
         }
         std::fs::rename(&self.part, &self.out).with_context(|| {
             format!("renaming {} to {}", self.part.display(), self.out.display())

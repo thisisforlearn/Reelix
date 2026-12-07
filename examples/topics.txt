@@ -1,0 +1,5 @@
+AAPL SMA crossover
+SPY RSI mean reversion
+NVDA momentum breakout
+MSFT EMA crossover
+QQQ buy and hold vs trend

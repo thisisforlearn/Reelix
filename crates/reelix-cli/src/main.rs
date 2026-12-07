@@ -61,6 +61,12 @@ enum Cmd {
         #[arg(long)]
         audition: bool,
     },
+    /// Start the local llama.cpp server (needed for essay/facts scripts).
+    Llm {
+        /// Extra arguments passed to llama-server.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        extra: Vec<String>,
+    },
     /// Show a review gate (script | storyboard | final) for an existing project.
     Preview {
         project: PathBuf,
@@ -96,6 +102,7 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())
         }
+        Cmd::Llm { extra } => llm(&root, &extra),
         Cmd::Preview {
             project,
             gate,
@@ -367,6 +374,51 @@ fn make(
 fn render(root: &Path, project: &Path, preview: bool) -> Result<()> {
     let cfg = config(root)?;
     render_project(root, project, preview, &cfg, None)
+}
+
+fn llm(root: &Path, extra: &[String]) -> Result<()> {
+    let cfg = config(root)?;
+    let server = root
+        .join(&cfg.paths.tools_dir)
+        .join("llama.cpp")
+        .join("build")
+        .join("bin")
+        .join("llama-server.exe");
+    if !server.is_file() {
+        anyhow::bail!(
+            "llama-server not found at {}. Build llama.cpp with Vulkan first (see README).",
+            server.display()
+        );
+    }
+    if !Path::new(&cfg.llm.model).is_file() {
+        anyhow::bail!("model not found: {}", cfg.llm.model);
+    }
+    let port = cfg.llm.server.rsplit(':').next().unwrap_or("8080");
+    println!(
+        "starting {} on 127.0.0.1:{port} with {}",
+        server.display(),
+        cfg.llm.model
+    );
+    let status = std::process::Command::new(&server)
+        .arg("-m")
+        .arg(&cfg.llm.model)
+        .arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg(port)
+        .arg("-ngl")
+        .arg("99")
+        .arg("-c")
+        .arg("4096")
+        .arg("--reasoning")
+        .arg("off")
+        .args(extra)
+        .status()
+        .with_context(|| format!("running {}", server.display()))?;
+    if !status.success() {
+        anyhow::bail!("llama-server exited with {status}");
+    }
+    Ok(())
 }
 
 fn render_project(

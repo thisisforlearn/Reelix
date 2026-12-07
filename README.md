@@ -149,16 +149,16 @@ default.
 ### Local LLM (essay / facts scripts)
 
 Finance videos and `--script` inputs need no LLM. For LLM-written scripts, build
-llama.cpp with Vulkan and start its server (the app talks to it over localhost):
+llama.cpp with Vulkan once, then let Reelix start its server:
 
 ```powershell
-# once: build llama.cpp with Vulkan into tools\llama.cpp (git-ignored)
-llama-server.exe -m D:\models-ggif\Spark-X2.6-4B-Q6_K.gguf -ngl 99 -c 4096 --reasoning off
+.\target\release\reelix.exe llm          # starts llama-server with the configured model
 ```
 
+It runs `tools\llama.cpp\build\bin\llama-server.exe` with `-ngl 99 -c 4096 --reasoning off`.
 `--reasoning off` matters: with reasoning on, a small model can spend its whole token
 budget thinking and return no answer. The server address is `[llm].server` in
-`reelix.toml`.
+`reelix.toml`. Keep the server window open while `reelix make ... --type essay` runs.
 
 ---
 
