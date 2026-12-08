@@ -28,6 +28,9 @@ pub struct Storyboard {
     /// Beat times in seconds from the music bed, for audio-reactive visuals.
     #[serde(default)]
     pub beats: Vec<f64>,
+    /// Numbered sources backing the claims in the script.
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 impl Storyboard {
@@ -91,6 +94,11 @@ pub enum Scene {
         baseline: Option<f32>,
         #[serde(default)]
         color: Option<String>,
+        /// Shaded windows (e.g. the max-drawdown period) and trade markers.
+        #[serde(default)]
+        annotations: Vec<ChartAnnotation>,
+        #[serde(default)]
+        markers: Vec<usize>,
     },
     Stats {
         #[serde(flatten)]
@@ -142,6 +150,17 @@ impl Scene {
             | Self::Outro { base, .. } => base,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChartAnnotation {
+    /// Inclusive index range into the chart's series.
+    pub start: usize,
+    pub end: usize,
+    pub label: String,
+    /// "bad" | "good" | "accent"
+    #[serde(default)]
+    pub tone: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

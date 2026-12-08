@@ -7,6 +7,8 @@
 pub mod anim;
 pub mod draw;
 pub mod gpu;
+pub mod palette;
+pub mod post;
 pub mod renderer;
 pub mod scene;
 pub mod text;

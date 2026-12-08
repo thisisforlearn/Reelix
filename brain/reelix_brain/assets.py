@@ -11,12 +11,14 @@ from .audio import (
     SR,
     loudness_normalize,
     mix_track,
+    polish_voice,
     procedural_music,
     read_wav,
     resample,
     write_wav,
 )
 from .config import load_config
+from .pacing import snap_to_beats
 from .sound_design import beat_times, build_sfx
 from .storyboard import write_json
 
@@ -59,6 +61,10 @@ def write_metadata(project: Path, script: dict, storyboard: dict, kind: str) -> 
             " ".join("#" + t for t in tags),
         ] if part
     )
+    sources = storyboard.get("sources") or []
+    if sources:
+        listing = "\n".join(f"{i}. {s}" for i, s in enumerate(sources[:8], 1))
+        description += f"\n\nSources:\n{listing}"
     meta = {
         "title": title,
         "description": description,
@@ -66,6 +72,7 @@ def write_metadata(project: Path, script: dict, storyboard: dict, kind: str) -> 
         "duration": storyboard.get("duration"),
         "kind": kind,
         "disclaimer": disclaimer,
+        "sources": sources[:8],
     }
     write_json(project / "metadata.json", meta)
     return meta
@@ -148,6 +155,7 @@ def build_assets(project: Path, voice: str | None = None) -> dict:
         )
 
     voice_track = np.concatenate(pieces) if pieces else np.zeros(SR, dtype=np.float32)
+    voice_track = polish_voice(voice_track)
     total = len(voice_track) / SR + 0.35
 
     beats = beat_times(total)
@@ -160,12 +168,14 @@ def build_assets(project: Path, voice: str | None = None) -> dict:
     mix_path = write_wav(project / "assets" / "mix.wav", mixed)
     write_wav(project / "assets" / "voice.wav", voice_track)
 
-    # retime scenes to the real audio
+    # retime scenes to the real audio, then snap the cuts to the music grid
     scenes = sb.get("scenes", [])
     for i, scene in enumerate(scenes):
         if i < len(timeline):
             scene["start"] = timeline[i]["start"]
             scene["end"] = round(timeline[i]["end"] + GAP, 3)
+    scenes = snap_to_beats(scenes, beats)
+    sb["scenes"] = scenes
     sb["duration"] = round(total, 3)
     sb["captions"] = captions
     sb["beats"] = [round(b, 3) for b in beats]

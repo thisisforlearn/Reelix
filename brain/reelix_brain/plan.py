@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .config import data_dir, load_config
 from .llm import LlamaCpp
-from .research import gather, retrieve
+from .research import extract_citations, gather, retrieve
 from .script import build_essay_script, build_finance_script, build_text_script
 from .storyboard import build_storyboard, write_json
 
@@ -79,12 +79,12 @@ def plan(project: Path, args) -> dict:
     )
 
     finance_payload = None
+    llm = LlamaCpp(cfg.get("llm", {}).get("server", "http://127.0.0.1:8080"))
     if getattr(args, "from_file", False):
         script = build_text_script(topic, title=project.name)
     elif kind == "finance":
-        script, finance_payload = finance_script(project, topic, cfg)
+        script, finance_payload = finance_script(project, topic, cfg, llm)
     else:
-        llm = LlamaCpp(cfg.get("llm", {}).get("server", "http://127.0.0.1:8080"))
         script = build_essay_script(topic, llm)
 
     storyboard = build_storyboard(
@@ -95,6 +95,7 @@ def plan(project: Path, args) -> dict:
         height=int(render.get("height", 1920)),
         title=script.get("title", project.name),
     )
+    storyboard["sources"] = extract_citations(context)
 
     write_json(project / "script.json", script)
     write_json(project / "storyboard.json", storyboard)
@@ -108,7 +109,7 @@ def plan(project: Path, args) -> dict:
     }
 
 
-def finance_script(project: Path, topic: str, cfg: dict) -> tuple[dict, dict]:
+def finance_script(project: Path, topic: str, cfg: dict, llm=None) -> tuple[dict, dict]:
     from .finance import get_strategy, load_symbol, pick_symbol, run_backtest
 
     root = data_dir(cfg)
@@ -140,7 +141,9 @@ def finance_script(project: Path, topic: str, cfg: dict) -> tuple[dict, dict]:
         risk_free=float(finance_cfg.get("risk_free", 0.0)),
     )
     chart_result = dataclasses.replace(result, equity=downsample(result.equity))
-    script = build_finance_script(chart_result, topic)
+    script = build_finance_script(chart_result, topic, llm=llm)
+    from .facts import build_facts
+
     payload = {
         "symbol": symbol,
         "strategy": strategy,
@@ -149,6 +152,7 @@ def finance_script(project: Path, topic: str, cfg: dict) -> tuple[dict, dict]:
         "end": result.end,
         "metrics": result.metrics,
         "trades": len(result.trades),
+        "facts": build_facts(result),
     }
     write_json(project / "finance.json", payload)
     return script, payload

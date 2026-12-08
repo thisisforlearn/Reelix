@@ -11,15 +11,15 @@ import math
 
 import numpy as np
 
-from .audio import SR
+from .audio import SR, TEMPO
 
 #: The SFX bed sits under the voice, so its peak is capped well below 0.2.
 MAX_PEAK = 0.12
 
-__all__ = ["MAX_PEAK", "beat_times", "build_sfx", "impact", "tick", "whoosh"]
+__all__ = ["MAX_PEAK", "TEMPO", "beat_times", "build_sfx", "impact", "tick", "whoosh"]
 
 
-def beat_times(duration: float, tempo: float = 88.0) -> list[float]:
+def beat_times(duration: float, tempo: float = TEMPO) -> list[float]:
     """Every beat time in seconds for a track of ``duration``."""
     if duration <= 0.0 or tempo <= 0.0:
         return []

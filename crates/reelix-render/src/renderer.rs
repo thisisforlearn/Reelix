@@ -3,6 +3,7 @@
 
 use crate::draw::{BarInstance, ShapeVertex, CUBE};
 use crate::gpu::Gpu;
+use crate::post::PostProcess;
 use crate::scene::Painter;
 use crate::text::{Fonts, TextEngine, TextVertex};
 use anyhow::{Context, Result};
@@ -87,8 +88,11 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     text_engine: TextEngine,
-    target: wgpu::Texture,
+    // Kept alive alongside its views: the scene pass renders into `color_view`
+    // and the post pass samples it.
+    _target: wgpu::Texture,
     color_view: wgpu::TextureView,
+    post: PostProcess,
     depth_view: wgpu::TextureView,
     readback: wgpu::Buffer,
     padded_row: u32,
@@ -317,7 +321,9 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: target_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
 
@@ -338,6 +344,10 @@ impl Renderer {
 
         let color_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+
+        // The post pass samples the scene target and writes `final_target`,
+        // which is what gets read back for the encoder.
+        let post = PostProcess::new(device, width, height, target_format, &globals, &color_view);
 
         let unpadded = width * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -368,8 +378,9 @@ impl Renderer {
             globals,
             bind_group,
             text_engine,
-            target,
+            _target: target,
             color_view,
+            post,
             depth_view,
             readback,
             padded_row,
@@ -479,9 +490,11 @@ impl Renderer {
             }
         }
 
+        self.post.render(&mut encoder);
+
         encoder.copy_texture_to_buffer(
             wgpu::ImageCopyTexture {
-                texture: &self.target,
+                texture: self.post.final_target(),
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,

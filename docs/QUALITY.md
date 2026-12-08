@@ -174,5 +174,22 @@ Found while actually using the shipped binary on this machine (16 GB shared with
   `beat_pulse` uses binary search, and tests pin the transition mapping and the `beats`
   default for older storyboards.
 
+### V2 - parallel quality pass (9 streams) - 2026-12-08
+
+Nine non-overlapping agents worked on disjoint files: palette + editorial scenes, a
+post-processing pass (bloom, chromatic aberration, vignette, grain), typography/easing,
+facts sheet, LLM narration with a number validator, beat-snapped pacing, audio polish,
+research retrieval (BM25 + citations), and end-to-end/contract tests.
+
+Integrated and verified on this machine:
+- Rust builds clean; `clippy -D warnings` clean; workspace tests pass, including the GPU
+  frame test.
+- Python: 148 fast tests pass; `ruff`, `ty` and `pyright` all clean.
+- New runtime path: facts -> LLM narration (numbers locked) -> template fallback ->
+  code-filled visual payloads -> TTS -> polished voice -> beat-snapped scenes -> render.
+- One integration bug found by running it: the post pass sampled the scene texture without
+  `TEXTURE_BINDING`; fixed in `renderer.rs`.
+
+
 
 

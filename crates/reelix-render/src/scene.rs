@@ -5,6 +5,7 @@
 
 use crate::anim::*;
 use crate::draw::DrawList;
+use crate::palette::Palette;
 use crate::text::{Align, FontId, TextEngine, TextStyle};
 use crate::theme::{color, font, HEIGHT, MARGIN, SAFE_BOTTOM, SAFE_TOP, WIDTH};
 use glam::{Mat4, Vec3};
@@ -62,19 +63,14 @@ fn beat_pulse(beats: &[f64], t: f32) -> f32 {
 }
 
 fn with_alpha(style: &TextStyle, a: f32) -> TextStyle {
-    TextStyle {
-        font: style.font,
-        size: style.size,
-        color: [
-            style.color[0],
-            style.color[1],
-            style.color[2],
-            style.color[3] * a,
-        ],
-        line_height: style.line_height,
-        max_width: style.max_width,
-        align: style.align,
-    }
+    let mut st = *style;
+    st.color = [
+        style.color[0],
+        style.color[1],
+        style.color[2],
+        style.color[3] * a,
+    ];
+    st
 }
 
 fn scene_alpha(base: &SceneBase, t: f64) -> f32 {
@@ -88,23 +84,23 @@ fn scene_alpha(base: &SceneBase, t: f64) -> f32 {
     smoothstep(a.min(b))
 }
 
-fn tone_color(tone: &Option<String>) -> [f32; 4] {
+fn tone_color(pal: &Palette, tone: &Option<String>) -> [f32; 4] {
     match tone.as_deref() {
-        Some("good") => color::GREEN,
-        Some("bad") => color::RED,
-        Some("warn") => color::AMBER,
-        Some("accent") => color::VIOLET,
-        _ => color::CYAN,
+        Some("good") => pal.good,
+        Some("bad") => pal.bad,
+        Some("warn") => pal.accent2,
+        Some("accent") => pal.accent,
+        _ => pal.accent,
     }
 }
 
-fn accent_color(name: &Option<String>) -> [f32; 4] {
+fn accent_color(pal: &Palette, name: &Option<String>) -> [f32; 4] {
     match name.as_deref() {
-        Some("amber") => color::AMBER,
-        Some("violet") => color::VIOLET,
-        Some("green") => color::GREEN,
-        Some("red") => color::RED,
-        _ => color::CYAN,
+        Some("green") => pal.good,
+        Some("red") => pal.bad,
+        Some("violet") => pal.accent2,
+        Some("amber") => pal.accent,
+        _ => pal.accent,
     }
 }
 
@@ -114,8 +110,8 @@ struct Ctx<'a> {
     dl: DrawList,
     camera: Camera,
     vp: Mat4,
-    /// Primary color of the active style pack.
-    accent: [f32; 4],
+    /// Color system of the active style pack.
+    palette: Palette,
     /// 0..1 kick from the nearest music beat, decays over ~150 ms.
     pulse: f32,
 }
@@ -150,20 +146,21 @@ impl Ctx<'_> {
     }
 
     fn section_title(&mut self, title: &Option<String>, alpha: f32) {
+        let pal = self.palette;
         let Some(t) = title else { return };
         self.dl.rect(
             MARGIN,
             SAFE_TOP + 26.0,
             8.0,
             46.0,
-            color::alpha(color::CYAN, alpha),
+            color::alpha(pal.accent, alpha),
             4.0,
         );
         self.string(
             t,
             MARGIN + 26.0,
             SAFE_TOP + 18.0,
-            &TextStyle::new(FontId::Bold, 46.0, color::INK),
+            &TextStyle::new(FontId::Bold, 46.0, pal.ink),
             alpha,
         );
     }
@@ -188,41 +185,77 @@ impl Ctx<'_> {
     }
 
     fn hook(&mut self, kicker: &str, title: &str, p: f32, alpha: f32) {
-        let rise = (1.0 - ease_out_cubic((p * 2.2).clamp(0.0, 1.0))) * 50.0;
-        self.dl.glow(
-            WIDTH * 0.5,
-            820.0,
-            620.0 * (1.0 + self.pulse * 0.18),
-            color::alpha(color::CYAN, (0.05 + self.pulse * 0.03) * alpha),
-            3.0,
-        );
-        if !kicker.is_empty() {
-            self.centered(
-                &kicker.to_uppercase(),
-                400.0 + rise,
-                &TextStyle::new(FontId::Mono, 30.0, color::CYAN),
-                alpha * smoothstep(p * 4.0),
+        let pal = self.palette;
+        let rise = (1.0 - ease_out_cubic((p * 2.2).clamp(0.0, 1.0))) * 46.0;
+
+        // Oversized ghost glyph, cropped by the right edge: depth without noise.
+        let ghost: String = title
+            .trim_start()
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_default();
+        if !ghost.is_empty() {
+            self.string_at(
+                &ghost,
+                WIDTH + 30.0 - p * 40.0,
+                540.0 + rise,
+                Align::Right,
+                &TextStyle::new(FontId::Display, 480.0, pal.accent),
+                alpha * (0.030 + 0.015 * smoothstep(p * 2.0)),
             );
         }
-        let ty = self.centered(
-            title,
-            470.0 + rise,
-            &TextStyle::new(FontId::Display, font::HOOK, color::INK)
-                .with_width(900.0)
-                .with_line_height(1.06),
-            alpha,
-        );
-        let line_a = smoothstep((p - 0.15) * 3.0);
-        let bar_w = 180.0 * line_a;
-        self.dl.rect(
-            WIDTH * 0.5 - bar_w * 0.5,
-            470.0 + rise + ty + 26.0,
-            bar_w,
-            6.0,
-            color::alpha(color::CYAN, alpha * line_a),
+        self.dl.glow(
+            WIDTH - 90.0,
+            820.0,
+            520.0,
+            color::alpha(pal.accent, (0.035 + self.pulse * 0.02) * alpha),
             3.0,
         );
-        let _ = HEIGHT;
+
+        // Kicker: a short rule, then a quiet mono label.
+        if !kicker.is_empty() {
+            let ka = alpha * smoothstep(p * 4.0);
+            let rule = 56.0 * smoothstep(p * 5.0);
+            self.dl.rect(
+                MARGIN,
+                392.0 + rise,
+                rule,
+                3.0,
+                color::alpha(pal.accent, ka),
+                1.5,
+            );
+            self.string(
+                &kicker.to_uppercase(),
+                MARGIN + 76.0,
+                374.0 + rise,
+                &TextStyle::new(FontId::Mono, 28.0, pal.accent),
+                ka,
+            );
+        }
+
+        // The one loud thing on the frame.
+        let ty = self.string(
+            title,
+            MARGIN,
+            452.0 + rise,
+            &TextStyle::new(FontId::Display, font::HOOK * 1.12, pal.ink)
+                .with_width(WIDTH - 2.0 * MARGIN)
+                .with_line_height(1.02),
+            alpha,
+        );
+
+        // Accent rule grows out of the margin under the block.
+        let line_a = smoothstep((p - 0.15) * 3.0);
+        let bar_w = 220.0 * line_a;
+        self.dl.rect(
+            MARGIN,
+            452.0 + rise + ty + 40.0,
+            bar_w,
+            5.0,
+            color::alpha(pal.accent, alpha * line_a),
+            2.5,
+        );
     }
 
     fn bars3d(
@@ -234,6 +267,7 @@ impl Ctx<'_> {
         p: f32,
         alpha: f32,
     ) {
+        let pal = self.palette;
         self.section_title(title, alpha);
         if values.is_empty() {
             return;
@@ -246,6 +280,24 @@ impl Ctx<'_> {
         };
         self.vp = self.camera.view_proj(WIDTH / HEIGHT);
 
+        // Floor glow so the bars sit on something instead of floating.
+        if let Some((fx, fy)) = project(self.vp, Vec3::new(0.0, -0.1, 0.0)) {
+            self.dl.ellipse(
+                fx,
+                fy,
+                440.0,
+                98.0,
+                color::alpha(pal.accent, 0.06 * alpha),
+            );
+            self.dl.glow(
+                fx,
+                fy,
+                380.0,
+                color::alpha(pal.accent, 0.05 * alpha),
+                3.0,
+            );
+        }
+
         let max = values.iter().fold(0.0f32, |a, &b| a.max(b.abs())).max(1e-6);
         let gap = 2.6;
         let n = values.len();
@@ -253,7 +305,7 @@ impl Ctx<'_> {
             let reveal = stagger(p, i, 0.10, 0.55);
             let h = (v.abs() / max) * 3.4 * ease_out_back(reveal);
             let x = (i as f32 - (n as f32 - 1.0) * 0.5) * gap;
-            let tone = if v < 0.0 { color::RED } else { color::CYAN };
+            let tone = if v < 0.0 { pal.bad } else { pal.accent };
             let center_y = if v < 0.0 { -h * 0.5 } else { h * 0.5 };
             self.dl.bar(
                 self.vp,
@@ -286,8 +338,8 @@ impl Ctx<'_> {
                             sx,
                             sy + 6.0,
                             Align::Center,
-                            &TextStyle::new(FontId::Regular, 26.0, color::MUTED),
-                            a,
+                            &TextStyle::new(FontId::Regular, 26.0, pal.accent),
+                            a * 0.75,
                         );
                     }
                 }
@@ -300,9 +352,12 @@ impl Ctx<'_> {
         title: &Option<String>,
         series: &[f32],
         baseline: Option<f32>,
+        annotations: &[reelix_core::ChartAnnotation],
+        markers: &[usize],
         p: f32,
         alpha: f32,
     ) {
+        let pal = self.palette;
         self.section_title(title, alpha);
         if series.len() < 2 {
             return;
@@ -311,12 +366,15 @@ impl Ctx<'_> {
         let x1 = WIDTH - MARGIN;
         let y0 = 540.0;
         let y1 = 1250.0;
+        let n = series.len();
+        let map_x = |i: usize| x0 + (i as f32 / (n - 1) as f32) * (x1 - x0);
+
         self.dl.rect(
             x0 - 28.0,
             y0 - 28.0,
             (x1 - x0) + 56.0,
             (y1 - y0) + 56.0,
-            color::alpha(color::INK, 0.03 * alpha),
+            color::alpha(pal.ink, 0.03 * alpha),
             32.0,
         );
 
@@ -330,30 +388,135 @@ impl Ctx<'_> {
         let span = hi - lo;
         let map_y = |v: f32| y1 - ((v - lo) / span) * (y1 - y0);
 
+        // Tick marks: faint horizontal rules with small edge ticks.
+        for k in 0..=4 {
+            let ty = y0 + (y1 - y0) * (k as f32 / 4.0);
+            self.dl.dashed_h(
+                x0,
+                ty,
+                x1 - x0,
+                (2.0, 10.0),
+                color::alpha(pal.muted, 0.10 * alpha),
+                1.5,
+            );
+            self.dl.rect(
+                x0 - 16.0,
+                ty - 1.0,
+                10.0,
+                2.0,
+                color::alpha(pal.muted, 0.35 * alpha),
+                0.0,
+            );
+            self.dl.rect(
+                x1 + 6.0,
+                ty - 1.0,
+                10.0,
+                2.0,
+                color::alpha(pal.muted, 0.35 * alpha),
+                0.0,
+            );
+        }
+
+        let eased = ease_in_out_cubic(p);
+        let reveal = (n - 1) as f32 * eased;
+        let drawn = (reveal.floor() as usize).min(n - 1);
+        let i1 = (drawn + 1).min(n - 1);
+        let frac = (reveal - drawn as f32).clamp(0.0, 1.0);
+        let tip_x = map_x(drawn) + frac * (map_x(i1) - map_x(drawn));
+        let tip_y = map_y(series[drawn]) + frac * (map_y(series[i1]) - map_y(series[drawn]));
+
+        // Caller annotations: shade an index window and label it.
+        for ann in annotations {
+            let s = ann.start.min(n - 1);
+            let e = ann.end.min(n - 1).max(s);
+            if reveal < s as f32 {
+                continue;
+            }
+            let xa = map_x(s);
+            let xb = map_x(e).min(tip_x).max(xa + 1.0);
+            let tone = tone_color(&pal, &ann.tone);
+            let a = alpha * smoothstep(((reveal - s as f32) / 3.0).clamp(0.0, 1.0));
+            self.dl.rect(
+                xa,
+                y0,
+                xb - xa,
+                y1 - y0,
+                color::alpha(tone, 0.055 * a),
+                0.0,
+            );
+            self.dl.rect(
+                xa,
+                y0,
+                1.5,
+                y1 - y0,
+                color::alpha(tone, 0.30 * a),
+                0.0,
+            );
+            if xb - xa > 70.0 {
+                self.string(
+                    &ann.label.to_uppercase(),
+                    xa + 12.0,
+                    y0 + 12.0,
+                    &TextStyle::new(FontId::Mono, 22.0, tone),
+                    a,
+                );
+            }
+        }
+
+        // Max drawdown window (running peak -> trough) gets a quiet bad-tone wash.
+        let mut run_peak = 0usize;
+        let mut dd = (0usize, 0usize, 0.0f32);
+        for i in 0..n {
+            if series[i] > series[run_peak] {
+                run_peak = i;
+            }
+            let depth = series[run_peak] - series[i];
+            if depth > dd.2 {
+                dd = (run_peak, i, depth);
+            }
+        }
+        let (peak_i, trough_i, _) = dd;
+        if trough_i > peak_i && reveal >= peak_i as f32 {
+            let xa = map_x(peak_i);
+            let xb = map_x(trough_i).min(tip_x).max(xa + 2.0);
+            let a = alpha * smoothstep(((reveal - peak_i as f32) / 5.0).clamp(0.0, 1.0));
+            self.dl.rect(
+                xa,
+                y0,
+                xb - xa,
+                y1 - y0,
+                color::alpha(pal.bad, 0.045 * a),
+                0.0,
+            );
+            self.dl.rect(
+                xa,
+                y0,
+                1.5,
+                y1 - y0,
+                color::alpha(pal.bad, 0.30 * a),
+                0.0,
+            );
+        }
+
         if let Some(b) = baseline {
             self.dl.dashed_h(
                 x0,
                 map_y(b),
                 x1 - x0,
                 (14.0, 12.0),
-                color::alpha(color::FAINT, 0.8 * alpha),
+                color::alpha(pal.muted, 0.8 * alpha),
                 2.0,
             );
         }
 
-        let eased = ease_in_out_cubic(p);
-        let drawn = ((series.len() - 1) as f32 * eased) as usize;
-        let pts: Vec<(f32, f32)> = series[..=drawn.max(1)]
-            .iter()
-            .enumerate()
-            .map(|(i, &v)| {
-                let x = x0 + (i as f32 / (series.len() - 1) as f32) * (x1 - x0);
-                (x, map_y(v))
-            })
-            .collect();
+        // The line, including the animated tip point.
+        let mut pts: Vec<(f32, f32)> = (0..=drawn).map(|i| (map_x(i), map_y(series[i]))).collect();
+        if frac > 0.001 && i1 > drawn {
+            pts.push((tip_x, tip_y));
+        }
 
         // area fill
-        let floor = baseline.map(map_y).unwrap_or(y1);
+        let floor = baseline.map(|b| map_y(b)).unwrap_or(y1);
         for pair in pts.windows(2) {
             let (xa, ya) = pair[0];
             let (_, yb) = pair[1];
@@ -362,35 +525,136 @@ impl Ctx<'_> {
             self.dl.rect(
                 xa,
                 top,
-                (x1 - x0) / series.len() as f32 + 2.0,
+                (x1 - x0) / n as f32 + 2.0,
                 h,
-                color::alpha(color::CYAN, 0.045 * alpha),
+                color::alpha(pal.accent, 0.045 * alpha),
                 0.0,
             );
         }
 
         self.dl
-            .glow_line(&pts, 30.0, color::alpha(color::CYAN, 0.20 * alpha), 7.0);
+            .glow_line(&pts, 30.0, color::alpha(pal.accent, 0.20 * alpha), 7.0);
         self.dl
-            .solid_line(&pts, 6.0, color::alpha(color::CYAN, 0.95 * alpha));
-        if let Some(&(ex, ey)) = pts.last() {
-            let pulse = 1.0 + 0.12 * (p * 18.0).sin();
-            self.dl.glow(
-                ex,
-                ey,
-                42.0 * pulse,
-                color::alpha(color::CYAN, 0.35 * alpha),
-                3.0,
-            );
-            self.dl.circle(ex, ey, 9.0, color::alpha(color::INK, alpha));
+            .solid_line(&pts, 6.0, color::alpha(pal.accent, 0.95 * alpha));
+
+        // Trade markers ride the line as it reaches them.
+        for &m in markers {
+            if m >= n || m as f32 > reveal {
+                continue;
+            }
+            let (mx, my) = (map_x(m), map_y(series[m]));
+            let a = alpha * smoothstep(((reveal - m as f32) / 2.0).clamp(0.0, 1.0));
+            self.dl
+                .glow(mx, my, 18.0, color::alpha(pal.accent, 0.25 * a), 3.0);
+            self.dl.circle(mx, my, 5.5, color::alpha(pal.ink, a));
+            self.dl.circle(mx, my, 3.0, color::alpha(pal.accent, a));
         }
 
-        let change = (series[series.len() - 1] / series[0] - 1.0) * 100.0;
-        let tone = if change >= 0.0 {
-            color::GREEN
-        } else {
-            color::RED
-        };
+        // Peak / trough of the drawdown window.
+        if trough_i > peak_i {
+            if reveal >= peak_i as f32 {
+                let (px, py) = (map_x(peak_i), map_y(series[peak_i]));
+                let a =
+                    alpha * smoothstep(((reveal - peak_i as f32) / 3.0).clamp(0.0, 1.0));
+                self.dl.glow(px, py, 26.0, color::alpha(pal.good, 0.25 * a), 3.0);
+                self.dl.circle(px, py, 6.5, color::alpha(pal.good, a));
+                let ly = if py < y0 + 70.0 { py + 20.0 } else { py - 44.0 };
+                let (lx, align) = if px < x0 + 90.0 {
+                    (px + 12.0, Align::Left)
+                } else {
+                    (px, Align::Center)
+                };
+                self.string_at(
+                    &format!("PEAK {:.1}", series[peak_i]),
+                    lx,
+                    ly,
+                    align,
+                    &TextStyle::new(FontId::Mono, 22.0, pal.good),
+                    a * 0.95,
+                );
+            }
+            if reveal >= trough_i as f32 {
+                let (tx, ty) = (map_x(trough_i), map_y(series[trough_i]));
+                let a =
+                    alpha * smoothstep(((reveal - trough_i as f32) / 3.0).clamp(0.0, 1.0));
+                self.dl.glow(tx, ty, 26.0, color::alpha(pal.bad, 0.25 * a), 3.0);
+                self.dl.circle(tx, ty, 6.5, color::alpha(pal.bad, a));
+                let ly = if ty > y1 - 70.0 { ty - 44.0 } else { ty + 18.0 };
+                let (lx, align) = if tx > x1 - 90.0 {
+                    (tx - 12.0, Align::Right)
+                } else {
+                    (tx, Align::Center)
+                };
+                self.string_at(
+                    &format!("TROUGH {:.1}", series[trough_i]),
+                    lx,
+                    ly,
+                    align,
+                    &TextStyle::new(FontId::Mono, 22.0, pal.bad),
+                    a * 0.95,
+                );
+            }
+        }
+
+        // Min / max axis labels on the left edge.
+        if (max - min).abs() > 1e-6 {
+            let ya = map_y(max);
+            self.dl.rect(
+                x0 - 16.0,
+                ya - 1.0,
+                10.0,
+                2.0,
+                color::alpha(pal.accent, 0.7 * alpha),
+                0.0,
+            );
+            self.string(
+                &format!("{max:.1}"),
+                x0 - 24.0,
+                ya - 28.0,
+                &TextStyle::new(FontId::Mono, 22.0, pal.accent).with_align_right(),
+                alpha * 0.9,
+            );
+            let yb = map_y(min);
+            self.dl.rect(
+                x0 - 16.0,
+                yb - 1.0,
+                10.0,
+                2.0,
+                color::alpha(pal.bad, 0.7 * alpha),
+                0.0,
+            );
+            self.string(
+                &format!("{min:.1}"),
+                x0 - 24.0,
+                yb + 6.0,
+                &TextStyle::new(FontId::Mono, 22.0, pal.bad).with_align_right(),
+                alpha * 0.9,
+            );
+        }
+
+        // Animated end dot.
+        let appear = ease_out_back((p * 1.8).clamp(0.0, 1.0));
+        if appear > 0.01 {
+            let pulse = 1.0 + 0.12 * (p * 18.0).sin();
+            self.dl.glow(
+                tip_x,
+                tip_y,
+                42.0 * pulse * appear,
+                color::alpha(pal.accent, 0.35 * alpha),
+                3.0,
+            );
+            self.dl
+                .circle(tip_x, tip_y, 9.0 * appear, color::alpha(pal.ink, alpha));
+            self.dl.circle(
+                tip_x,
+                tip_y,
+                4.5 * appear,
+                color::alpha(pal.accent, alpha),
+            );
+        }
+
+        let change = (series[n - 1] / series[0] - 1.0) * 100.0;
+        let tone = if change >= 0.0 { pal.good } else { pal.bad };
         self.string(
             &format!("{change:+.1}%"),
             x1 - 8.0,
@@ -402,84 +666,136 @@ impl Ctx<'_> {
             &format!("{:.2}", series[0]),
             x0,
             y1 + 18.0,
-            &TextStyle::new(FontId::Mono, 28.0, color::MUTED),
+            &TextStyle::new(FontId::Mono, 28.0, pal.muted),
             alpha * 0.9,
         );
         self.string(
-            &format!("{:.2}", series[series.len() - 1]),
+            &format!("{:.2}", series[n - 1]),
             x1 - 8.0,
             y1 + 18.0,
-            &TextStyle::new(FontId::Mono, 28.0, color::MUTED).with_align_right(),
+            &TextStyle::new(FontId::Mono, 28.0, pal.muted).with_align_right(),
             alpha * 0.9,
         );
     }
 
     fn stats(&mut self, title: &Option<String>, items: &[StatItem], p: f32, alpha: f32) {
+        let pal = self.palette;
         self.section_title(title, alpha);
-        let gap = 24.0;
-        let cw = (WIDTH - 2.0 * MARGIN - gap) / 2.0;
-        let ch = 236.0;
-        for (i, item) in items.iter().take(6).enumerate() {
+        let top = 560.0;
+        let cw = (WIDTH - 2.0 * MARGIN) / 2.0;
+        let ch = 296.0;
+
+        // Hairline grid instead of cards: the numbers carry the frame.
+        let sep_a = alpha * smoothstep(p * 3.0);
+        if items.len() > 1 {
+            self.dl.rect(
+                WIDTH * 0.5,
+                top,
+                1.5,
+                ch * 2.0,
+                color::alpha(pal.ink, 0.08 * sep_a),
+                0.0,
+            );
+        }
+        if items.len() > 2 {
+            self.dl.rect(
+                MARGIN,
+                top + ch,
+                WIDTH - 2.0 * MARGIN,
+                1.5,
+                color::alpha(pal.ink, 0.08 * sep_a),
+                0.0,
+            );
+        }
+
+        for (i, item) in items.iter().take(4).enumerate() {
             let col = (i % 2) as f32;
             let row = (i / 2) as f32;
-            let x = MARGIN + col * (cw + gap);
-            let y = 560.0 + row * (ch + gap);
+            let x = MARGIN + col * cw;
+            let y = top + row * ch;
             let a = stagger(p, i, 0.10, 0.5) * alpha;
-            let yy = y + (1.0 - a / alpha.max(0.001)) * 40.0;
-            let tone = tone_color(&item.tone);
-            self.dl
-                .rect(x, yy, cw, ch, color::alpha(color::INK, 0.035 * a), 26.0);
-            self.dl.rect(
-                x + 26.0,
-                yy + 26.0,
-                cw - 52.0,
-                2.0,
-                color::alpha(color::INK, 0.07 * a),
-                1.0,
+            let yy = y + (1.0 - a / alpha.max(0.001)) * 30.0;
+            let tone = tone_color(&pal, &item.tone);
+            let dominant = i == 0;
+            let size = if dominant { 116.0 } else { 78.0 };
+            let colr = if dominant { tone } else { pal.ink };
+
+            self.string(
+                &format!("{:02}", i + 1),
+                x + 6.0,
+                yy + 20.0,
+                &TextStyle::new(FontId::Mono, 22.0, pal.muted),
+                a * 0.55,
             );
-            self.dl
-                .rect(x, yy, 4.0, ch, color::alpha(tone, 0.65 * a), 2.0);
             self.string(
                 &item.value,
-                x + 28.0,
-                yy + 56.0,
-                &TextStyle::new(FontId::Display, 78.0, tone),
+                x + 6.0,
+                yy + 60.0,
+                &TextStyle::new(FontId::Display, size, colr),
                 a,
             );
+            if dominant {
+                self.dl.rect(
+                    x + 6.0,
+                    yy + 216.0,
+                    64.0,
+                    3.0,
+                    color::alpha(tone, 0.6 * a),
+                    1.5,
+                );
+            }
             self.string(
                 &item.label.to_uppercase(),
-                x + 30.0,
-                yy + 168.0,
-                &TextStyle::new(FontId::Mono, 27.0, color::MUTED),
-                a * 0.95,
+                x + 8.0,
+                yy + ch - 52.0,
+                &TextStyle::new(FontId::Mono, 26.0, pal.muted),
+                a * 0.9,
             );
         }
     }
 
     fn cards(&mut self, title: &Option<String>, cards: &[reelix_core::Card], p: f32, alpha: f32) {
+        let pal = self.palette;
         self.section_title(title, alpha);
         let w = WIDTH - 2.0 * MARGIN;
-        let h = 210.0;
+        let h = 186.0;
+        let gap = 20.0;
         for (i, card) in cards.iter().take(4).enumerate() {
             let a = stagger(p, i, 0.14, 0.5) * alpha;
-            let y = 560.0 + i as f32 * (h + 22.0) + (1.0 - a / alpha.max(0.001)) * 44.0;
-            let accent = accent_color(&card.accent);
+            let y = 560.0 + i as f32 * (h + gap) + (1.0 - a / alpha.max(0.001)) * 44.0;
+            let accent = accent_color(&pal, &card.accent);
             self.dl
-                .rect(MARGIN, y, w, h, color::alpha(color::INK, 0.035 * a), 24.0);
+                .rect(MARGIN, y, w, h, color::alpha(pal.ink, 0.03 * a), 20.0);
             self.dl
-                .rect(MARGIN, y, 5.0, h, color::alpha(accent, 0.7 * a), 2.0);
+                .rect(MARGIN, y, 4.0, h, color::alpha(accent, 0.75 * a), 2.0);
+            // Numbered index chip keeps the stack scannable.
+            self.dl.rect(
+                MARGIN + 28.0,
+                y + 26.0,
+                48.0,
+                48.0,
+                color::alpha(accent, 0.14 * a),
+                12.0,
+            );
             self.string(
-                &card.title,
+                &format!("{:02}", i + 1),
                 MARGIN + 34.0,
-                y + 30.0,
-                &TextStyle::new(FontId::Bold, 46.0, accent),
+                y + 32.0,
+                &TextStyle::new(FontId::Mono, 25.0, accent),
+                a,
+            );
+            let title_h = self.string(
+                &card.title,
+                MARGIN + 94.0,
+                y + 26.0,
+                &TextStyle::new(FontId::Bold, 42.0, pal.ink).with_width(w - 126.0),
                 a,
             );
             self.string(
                 &card.body,
-                MARGIN + 34.0,
-                y + 96.0,
-                &TextStyle::new(FontId::Regular, 36.0, color::MUTED).with_width(w - 68.0),
+                MARGIN + 94.0,
+                y + 26.0 + title_h.max(42.0) + 14.0,
+                &TextStyle::new(FontId::Regular, 30.0, pal.muted).with_width(w - 126.0),
                 a,
             );
         }
@@ -548,94 +864,132 @@ impl Ctx<'_> {
     }
 
     fn quote(&mut self, text: &str, source: &Option<String>, p: f32, alpha: f32) {
-        let rise = (1.0 - ease_out_cubic(p)) * 30.0;
+        let pal = self.palette;
+        let rise = (1.0 - ease_out_cubic(p)) * 26.0;
         self.dl.glow(
             WIDTH * 0.5,
             900.0,
-            500.0,
-            color::alpha(color::VIOLET, 0.045 * alpha),
+            520.0,
+            color::alpha(pal.accent2, 0.04 * alpha),
             3.0,
         );
         self.centered(
             "“",
-            560.0 + rise,
-            &TextStyle::new(FontId::Display, 200.0, color::alpha(color::VIOLET, 0.35)),
+            540.0 + rise,
+            &TextStyle::new(FontId::Display, 150.0, color::alpha(pal.accent2, 0.30)),
             alpha,
         );
-        self.centered(
+        let text_h = self.centered(
             text,
-            820.0 + rise,
-            &TextStyle::new(FontId::Regular, 58.0, color::INK)
-                .with_width(860.0)
-                .with_line_height(1.22),
+            760.0 + rise,
+            &TextStyle::new(FontId::Regular, 56.0, pal.ink)
+                .with_width(820.0)
+                .with_line_height(1.30),
             alpha,
         );
         if let Some(src) = source {
+            let a = alpha * smoothstep((p - 0.2) * 2.5);
+            let src_y = (760.0 + rise + text_h + 72.0).max(1000.0);
+            self.dl.rect(
+                WIDTH * 0.5 - 30.0,
+                src_y - 30.0,
+                60.0,
+                2.0,
+                color::alpha(pal.accent2, 0.5 * a),
+                1.0,
+            );
             self.centered(
                 src,
-                1220.0,
-                &TextStyle::new(FontId::Mono, 26.0, color::MUTED),
-                alpha * 0.9,
+                src_y,
+                &TextStyle::new(FontId::Mono, 26.0, pal.muted),
+                a * 0.9,
             );
         }
     }
 
-    fn outro(&mut self, title: &str, subtitle: &Option<String>, p: f32, alpha: f32) {
-        let rise = (1.0 - ease_out_cubic(p)) * 40.0;
+    fn outro(
+        &mut self,
+        title: &str,
+        subtitle: &Option<String>,
+        sources: &[String],
+        p: f32,
+        alpha: f32,
+    ) {
+        let pal = self.palette;
+        let rise = (1.0 - ease_out_cubic(p)) * 36.0;
         self.dl.glow(
             WIDTH * 0.5,
-            860.0,
+            840.0,
             560.0,
-            color::alpha(color::CYAN, 0.06 * alpha),
+            color::alpha(pal.accent, 0.05 * alpha),
             3.0,
         );
+        // A single quiet mark instead of a heavy logo block.
         self.dl.rect(
-            WIDTH * 0.5 - 48.0,
-            640.0 + rise,
-            96.0,
-            96.0,
-            color::alpha(color::CYAN, 0.12 * alpha),
-            24.0,
+            WIDTH * 0.5 - 42.0,
+            620.0 + rise,
+            84.0,
+            84.0,
+            color::alpha(pal.accent, 0.14 * alpha),
+            22.0,
         );
         self.dl.rect(
-            WIDTH * 0.5 - 48.0,
-            640.0 + rise,
-            96.0,
-            96.0,
-            color::alpha(color::CYAN, 0.5 * alpha),
-            24.0,
+            WIDTH * 0.5 - 42.0,
+            620.0 + rise,
+            84.0,
+            3.0,
+            color::alpha(pal.accent, 0.7 * alpha),
+            1.5,
         );
         self.centered(
             "R",
-            648.0 + rise,
-            &TextStyle::new(FontId::Display, 62.0, color::INK),
+            630.0 + rise,
+            &TextStyle::new(FontId::Display, 56.0, pal.ink),
             alpha,
         );
-        self.centered(
+        let title_h = self.centered(
             title,
-            800.0 + rise,
-            &TextStyle::new(FontId::Display, 84.0, color::INK)
+            790.0 + rise,
+            &TextStyle::new(FontId::Display, 76.0, pal.ink)
                 .with_width(860.0)
-                .with_line_height(1.1),
+                .with_line_height(1.12),
             alpha,
         );
+        let rule_y = 790.0 + rise + title_h + 36.0;
+        self.dl.rect(
+            WIDTH * 0.5 - 50.0,
+            rule_y,
+            100.0,
+            3.0,
+            color::alpha(pal.accent, 0.55 * alpha),
+            1.5,
+        );
+        let mut content_bottom = rule_y;
         if let Some(sub) = subtitle {
-            self.centered(
+            let a = alpha * smoothstep((p - 0.15) * 3.0);
+            let sub_h = self.centered(
                 sub,
-                1140.0,
-                &TextStyle::new(FontId::Regular, 34.0, color::MUTED).with_width(760.0),
-                alpha * 0.95,
+                rule_y + 60.0,
+                &TextStyle::new(FontId::Regular, 32.0, pal.muted).with_width(760.0),
+                a * 0.95,
+            );
+            content_bottom = rule_y + 60.0 + sub_h;
+        }
+        if !sources.is_empty() {
+            let a = alpha * smoothstep((p - 0.3) * 2.5);
+            let line = sources
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("  ·  ");
+            self.centered(
+                &format!("SOURCES  {line}"),
+                (content_bottom + 110.0).max(1250.0),
+                &TextStyle::new(FontId::Mono, 22.0, pal.muted).with_width(860.0),
+                a * 0.8,
             );
         }
-        self.dl.rect(
-            WIDTH * 0.5 - 60.0,
-            1030.0,
-            120.0,
-            4.0,
-            color::alpha(color::CYAN, 0.6 * alpha),
-            2.0,
-        );
-        let _ = SAFE_BOTTOM;
     }
 }
 
@@ -649,12 +1003,7 @@ impl Painter {
         t: f64,
     ) -> Frame {
         let tf = t as f32;
-        let accent = match sb.style.as_str() {
-            "tech" => color::GREEN,
-            "documentary" => color::AMBER,
-            "cinematic" => [1.0, 0.88, 0.75, 1.0],
-            _ => color::CYAN,
-        };
+        let palette = Palette::for_style(&sb.style);
         let pulse = beat_pulse(&sb.beats, tf);
         let mut ctx = Ctx {
             text: text_engine,
@@ -662,20 +1011,18 @@ impl Painter {
             dl: DrawList::new(),
             camera: Camera::default(),
             vp: Camera::default().view_proj(WIDTH / HEIGHT),
-            accent,
+            palette,
             pulse,
         };
 
-        ctx.particles(tf, color::CYAN, 46);
-        ctx.particles(tf + 9.0, color::VIOLET, 26);
+        ctx.particles(tf, palette.accent, 46);
+        ctx.particles(tf + 9.0, palette.accent2, 26);
         // the frame breathes with the music
-        let accent = ctx.accent;
-        let pulse = ctx.pulse;
         ctx.dl.glow(
             WIDTH * 0.5,
             HEIGHT * 0.98,
             HEIGHT * 0.42,
-            color::alpha(accent, 0.025 + pulse * 0.035),
+            color::alpha(palette.accent, 0.025 + pulse * 0.035),
             2.2,
         );
 
@@ -705,15 +1052,25 @@ impl Painter {
                     title,
                     series,
                     baseline,
+                    annotations,
+                    markers,
                     ..
-                } => ctx.chart(title, series, *baseline, p, alpha),
+                } => ctx.chart(
+                    title,
+                    series,
+                    *baseline,
+                    annotations,
+                    markers,
+                    p,
+                    alpha,
+                ),
                 Scene::Stats { title, items, .. } => ctx.stats(title, items, p, alpha),
                 Scene::Cards { title, cards, .. } => ctx.cards(title, cards, p, alpha),
                 Scene::Globe { title, points, .. } => ctx.globe(title, points, p, alpha),
                 Scene::Quote { text, source, .. } => ctx.quote(text, source, p, alpha),
                 Scene::Outro {
                     title, subtitle, ..
-                } => ctx.outro(title, subtitle, p, alpha),
+                } => ctx.outro(title, subtitle, &sb.sources, p, alpha),
             }
 
             // slide_up: shift only this scene's fresh vertices, after it drew.
@@ -729,7 +1086,20 @@ impl Painter {
             }
         }
 
-        captions(ctx.text, queue, &mut ctx.dl, sb, tf);
+        captions(ctx.text, queue, &mut ctx.dl, sb, tf, palette);
+
+        // Progress hairline: where we are in the short, at a glance.
+        let progress = ((t / sb.duration.max(0.001)) as f32).clamp(0.0, 1.0);
+        ctx.dl
+            .rect(0.0, 0.0, WIDTH, 2.0, color::alpha(palette.ink, 0.06), 0.0);
+        ctx.dl.rect(
+            0.0,
+            0.0,
+            WIDTH * progress,
+            2.0,
+            color::alpha(palette.accent, 0.75),
+            0.0,
+        );
 
         Frame {
             draw: ctx.dl,
@@ -746,6 +1116,7 @@ fn captions(
     dl: &mut DrawList,
     sb: &Storyboard,
     t: f32,
+    palette: Palette,
 ) {
     let line: Option<&CaptionLine> = sb
         .captions
@@ -758,7 +1129,7 @@ fn captions(
 
     // No word timings: show the plain text so captions never silently vanish.
     if line.words.is_empty() {
-        let mut st = TextStyle::new(FontId::Bold, font::CAPTION, color::INK);
+        let mut st = TextStyle::new(FontId::Bold, font::CAPTION, palette.ink);
         st.align = Align::Center;
         st.max_width = Some(max_w);
         text.push_text(
@@ -829,8 +1200,13 @@ fn captions(
         for (k, &i) in words.iter().enumerate() {
             let word = &line.words[i];
             let is_active = i == active;
-            let pop = if is_active { 1.0 } else { 0.0 };
             let ww = widths[k];
+            // Small eased lift keeps the active word alive without bouncing.
+            let lift = if is_active {
+                ease_out_cubic(((t - word.start as f32) / 0.16).clamp(0.0, 1.0)) * 6.0
+            } else {
+                0.0
+            };
 
             if is_active {
                 // grow the highlight around the word instead of snapping it
@@ -839,10 +1215,10 @@ fn captions(
                 let highlight = full * grow;
                 dl.rect(
                     x + ww * 0.5 - highlight * 0.5,
-                    y - 8.0 - pop * 2.0,
+                    y - 8.0 - lift,
                     highlight,
                     size + 18.0,
-                    color::alpha(color::CYAN, 0.16),
+                    color::alpha(palette.accent, 0.16),
                     14.0,
                 );
             }
@@ -853,13 +1229,13 @@ fn captions(
                 &mut dl.text,
                 &word.text,
                 x + 2.0,
-                y + 4.0 - pop * 2.0,
+                y + 4.0 - lift,
                 &shadow,
             );
 
-            let col = if is_active { color::CYAN } else { color::INK };
+            let col = if is_active { palette.accent } else { palette.ink };
             let st = TextStyle::new(FontId::Bold, size, col);
-            text.push_text(queue, &mut dl.text, &word.text, x, y - pop * 2.0, &st);
+            text.push_text(queue, &mut dl.text, &word.text, x, y - lift, &st);
             x += ww + sp;
         }
         y += lh;

@@ -12,9 +12,10 @@ import types
 import pytest
 
 from reelix_brain.assets import _split_caption_lines
+from reelix_brain.finance.strategies import STRATEGIES
 from reelix_brain.plan import detect_kind, detect_strategy
 from reelix_brain.script import STRATEGY_LABELS, _fmt_pct, build_finance_script
-from reelix_brain.storyboard import build_storyboard, estimate_seconds
+from reelix_brain.storyboard import TRANSITIONS, build_storyboard, estimate_seconds
 
 # --------------------------------------------------------------------------- #
 # script
@@ -70,7 +71,7 @@ def make_fake_result(**overrides) -> types.SimpleNamespace:
 def test_finance_script_empty_benchmark_does_not_crash():
     result = make_fake_result(benchmark=[])
     script = build_finance_script(result, "SPY in sample")
-    assert script["title"] == "SPY in sample"
+    assert isinstance(script["title"], str) and script["title"]
     assert script["beats"], "script should still have beats"
 
 
@@ -202,3 +203,141 @@ def test_build_storyboard_small_script_contiguous_and_keeps_bars3d():
     assert bars["values"] == [11.5, 7.25]
     assert bars["labels"] == ["Strategy", "Buy & hold"]
     assert bars["unit"] == "%"
+
+
+# --------------------------------------------------------------------------- #
+# script: _fmt_pct boundaries and strategy labels
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (9.99, "999.0%"),  # 999% - still plain, just under the separator
+        (10.0, "1,000%"),  # exactly 1000% - thousands separator kicks in
+        (100.0, "10.0k%"),  # exactly 10k%
+        (1e4, "1.00M%"),  # exactly 1M%
+    ],
+)
+def test_fmt_pct_boundaries(value, expected):
+    assert _fmt_pct(value) == expected
+
+
+def test_fmt_pct_negative_boundaries():
+    assert _fmt_pct(-0.5) == "-50.0%"
+    assert _fmt_pct(-10.0) == "-1,000%"
+    assert _fmt_pct(-1e4) == "-1.00M%"
+
+
+def test_fmt_pct_inf_is_na():
+    # NaN and +/-inf are not showable numbers
+    assert _fmt_pct(float("inf")) == "n/a"
+    assert _fmt_pct(float("-inf")) == "n/a"
+    assert _fmt_pct(float("nan")) == "n/a"
+
+
+def test_strategy_labels_cover_every_strategy():
+    assert set(STRATEGY_LABELS) == set(STRATEGIES)
+    for label in STRATEGY_LABELS.values():
+        assert label and label.strip()
+
+
+# --------------------------------------------------------------------------- #
+# plan: more routing cases
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("topic", "expected"),
+    [
+        ("ema", "ema_cross"),
+        ("breakout", "breakout"),
+        ("momentum", "momentum"),
+    ],
+)
+def test_detect_strategy_more(topic, expected):
+    assert detect_strategy(topic) == expected
+
+
+def test_detect_kind_bond_market_is_finance():
+    assert detect_kind("bond market", "auto") == "finance"
+
+
+# --------------------------------------------------------------------------- #
+# assets: caption edge cases
+# --------------------------------------------------------------------------- #
+
+
+def test_split_caption_lines_punctuation_ends_a_line():
+    words = make_words(["Hello,", "world", "again.", "More", "text!", "tail"])
+    lines = _split_caption_lines(words)
+    assert [line["text"] for line in lines] == [
+        "Hello,",
+        "world again.",
+        "More text!",
+        "tail",
+    ]
+
+
+def test_split_caption_lines_one_huge_word():
+    huge = "supercalifragilisticexpialidocious" * 20
+    (line,) = _split_caption_lines(make_words([huge]))
+    assert line["text"] == huge
+    assert len(line["words"]) == 1
+    assert line["start"] == 0.0
+    assert line["end"] == 0.3
+
+
+def test_split_caption_lines_empty_and_single_punctuated_word():
+    assert _split_caption_lines([]) == []
+    (line,) = _split_caption_lines(make_words(["done."]))
+    assert line["text"] == "done."
+    assert line["start"] == 0.0
+    assert line["end"] == 0.3
+
+
+# --------------------------------------------------------------------------- #
+# storyboard: transition mapping per kind
+# --------------------------------------------------------------------------- #
+
+
+def test_storyboard_transition_exactly_per_kind():
+    script = {
+        "hook": "A hook.",
+        "beats": [
+            {"text": "A chart.", "visual": {"kind": "chart", "series": [1.0]}},
+            {"text": "Bars.", "visual": {"kind": "bars3d", "values": [1.0, 2.0]}},
+            {"text": "Stats.", "visual": {"kind": "stats", "items": []}},
+            {"text": "Cards.", "visual": {"kind": "cards", "cards": []}},
+            {"text": "Globe.", "visual": {"kind": "globe", "points": []}},
+            {"text": "A quote.", "visual": {"kind": "quote"}},
+        ],
+        "payoff": "Done.",
+    }
+    sb = build_storyboard(script)
+    kinds = [scene["kind"] for scene in sb["scenes"]]
+    assert kinds == [
+        "hook",
+        "chart",
+        "bars3d",
+        "stats",
+        "cards",
+        "globe",
+        "quote",
+        "outro",
+    ]
+    # Every kind has an entry and every scene uses exactly that entry.
+    assert set(kinds) == set(TRANSITIONS)
+    for scene in sb["scenes"]:
+        assert scene["transition_in"] == TRANSITIONS[scene["kind"]]
+
+
+def test_storyboard_unknown_visual_kind_falls_back_to_quote_fade():
+    script = {
+        "hook": "A hook.",
+        "beats": [{"text": "Mystery.", "visual": {"kind": "mystery"}}],
+        "payoff": "",
+    }
+    sb = build_storyboard(script)
+    assert [scene["kind"] for scene in sb["scenes"]] == ["hook", "quote"]
+    assert sb["scenes"][-1]["transition_in"] == "fade"

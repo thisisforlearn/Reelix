@@ -8,5 +8,6 @@ pub mod storyboard;
 pub use config::Config;
 pub use project::{Project, ProjectKind, StageState};
 pub use storyboard::{
-    CaptionLine, CaptionWord, Card, GlobePoint, Scene, SceneBase, StatItem, Storyboard,
+    CaptionLine, CaptionWord, Card, ChartAnnotation, GlobePoint, Scene, SceneBase, StatItem,
+    Storyboard,
 };

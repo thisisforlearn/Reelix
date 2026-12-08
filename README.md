@@ -54,12 +54,18 @@ heavy lifting. No Visual Studio is required - the project builds with the Rust
 ```
 topic / script
    -> research pack      (local docs + optional web pages + local market data + local LLM)
-   -> script.json        (hook, beats, payoff; numbers are filled by code, never by the model)
-   -> storyboard.json    (scene plan, timings, captions, camera moves)
-   -> assets             (local TTS, word alignment, music/SFX, mixed audio)
-   -> render.mp4         (wgpu/Vulkan frames -> FFmpeg Quick Sync)
+   -> facts sheet        (every number the video may show, computed from the backtest)
+   -> script.json        (LLM-written hook/beats/payoff, validated: no number outside the facts)
+   -> storyboard.json    (scene plan, timings, captions, camera moves, beat grid)
+   -> assets             (local TTS, word alignment, music/SFX, polished and mixed audio)
+   -> render.mp4         (wgpu/Vulkan frames -> post pass -> FFmpeg Quick Sync)
    -> package            (cover, subtitles, metadata folder; optional upload later)
 ```
+
+Narration is written by the local LLM when one is running, and by a deterministic
+template otherwise - either way every number on screen comes from code and is checked
+against the facts sheet. Scene cuts are snapped to the music beat grid, and the visuals
+pulse with the same beats the soundtrack uses.
 
 Review gates stop the pipeline after the script, after the storyboard, and after a 5-second
 preview, so nothing expensive renders without your approval. The gates are terminal prompts

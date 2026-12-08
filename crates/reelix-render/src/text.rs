@@ -2,6 +2,7 @@
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use anyhow::{Context, Result};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -78,6 +79,7 @@ pub struct TextVertex {
     pub color: [f32; 4],
 }
 
+#[derive(Clone, Copy)]
 pub struct TextStyle {
     pub font: FontId,
     pub size: f32,
@@ -85,6 +87,8 @@ pub struct TextStyle {
     pub line_height: f32,
     pub max_width: Option<f32>,
     pub align: Align,
+    /// Extra advance added after every glyph, in pixels.
+    pub letter_spacing: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,6 +107,7 @@ impl TextStyle {
             line_height: 1.18,
             max_width: None,
             align: Align::Left,
+            letter_spacing: 0.0,
         }
     }
     pub fn with_width(mut self, w: f32) -> Self {
@@ -121,6 +126,101 @@ impl TextStyle {
         self.align = Align::Right;
         self
     }
+    pub fn with_letter_spacing(mut self, spacing: f32) -> Self {
+        self.letter_spacing = spacing;
+        self
+    }
+}
+
+/// Cap on cached measurements. When the cache fills it is cleared wholesale,
+/// so memory stays bounded no matter how much text a project renders.
+const WIDTH_CACHE_CAP: usize = 4096;
+
+/// Bounded memo of advance widths, keyed by (font, rounded size, text hash).
+/// The text itself is kept alongside the width so a hash collision can never
+/// return the wrong measurement.
+#[derive(Default)]
+struct WidthCache {
+    entries: HashMap<(u8, u16, u64), (Box<str>, f32)>,
+}
+
+impl WidthCache {
+    fn get(&self, font: FontId, size_px: u16, text: &str) -> Option<f32> {
+        let key = (font.index(), size_px, hash_text(text));
+        self.entries
+            .get(&key)
+            .and_then(|(cached, width)| (&**cached == text).then_some(*width))
+    }
+
+    fn insert(&mut self, font: FontId, size_px: u16, text: &str, width: f32) {
+        if self.entries.len() >= WIDTH_CACHE_CAP {
+            self.entries.clear();
+        }
+        self.entries.insert(
+            (font.index(), size_px, hash_text(text)),
+            (Box::from(text), width),
+        );
+    }
+}
+
+/// FNV-1a: cheap, deterministic, and allocation free.
+fn hash_text(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Pixel size shared by measurement, wrapping, and glyph rasterization.
+fn round_size(size: f32) -> u16 {
+    size.round().clamp(1.0, 512.0) as u16
+}
+
+/// Kerned advance width at a rounded pixel size, without letter spacing.
+fn measure_raw(fonts: &Fonts, text: &str, font: FontId, size_px: u16) -> f32 {
+    let f = fonts.get(font);
+    let scaled = f.as_scaled(PxScale::from(size_px as f32));
+    let mut width = 0.0;
+    let mut prev = None;
+    for ch in text.chars() {
+        let gid = scaled.glyph_id(ch);
+        if let Some(p) = prev {
+            width += scaled.kern(p, gid);
+        }
+        width += scaled.h_advance(gid);
+        prev = Some(gid);
+    }
+    width
+}
+
+/// Cached base width plus the (linear) letter-spacing contribution. Caching
+/// only the base keeps the key independent of spacing: one shaping pass serves
+/// every spacing a caller might ask for.
+fn measure_cached(
+    fonts: &Fonts,
+    cache: &RefCell<WidthCache>,
+    text: &str,
+    font: FontId,
+    size: f32,
+    letter_spacing: f32,
+) -> f32 {
+    let size_px = round_size(size);
+    // Scope the borrow: the Ref must be gone before the miss path borrows mut.
+    let cached = { cache.borrow().get(font, size_px, text) };
+    let base = match cached {
+        Some(w) => w,
+        None => {
+            let w = measure_raw(fonts, text, font, size_px);
+            cache.borrow_mut().insert(font, size_px, text, w);
+            w
+        }
+    };
+    if letter_spacing == 0.0 {
+        return base;
+    }
+    base + letter_spacing * text.chars().count() as f32
 }
 
 pub struct TextEngine {
@@ -130,6 +230,7 @@ pub struct TextEngine {
     pen_y: u32,
     row_h: u32,
     cache: HashMap<(u8, char, u16), Option<Glyph>>,
+    width_cache: RefCell<WidthCache>,
     pub atlas: wgpu::Texture,
     pub view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
@@ -170,6 +271,7 @@ impl TextEngine {
             pen_y: 0,
             row_h: 0,
             cache: HashMap::new(),
+            width_cache: RefCell::new(WidthCache::default()),
             atlas,
             view,
             sampler,
@@ -224,19 +326,26 @@ impl TextEngine {
     }
 
     pub fn measure(&self, text: &str, font: FontId, size: f32) -> f32 {
-        let f = self.fonts.get(font);
-        let scaled = f.as_scaled(PxScale::from(size.round()));
-        let mut width = 0.0;
-        let mut prev = None;
-        for ch in text.chars() {
-            let gid = scaled.glyph_id(ch);
-            if let Some(p) = prev {
-                width += scaled.kern(p, gid);
-            }
-            width += scaled.h_advance(gid);
-            prev = Some(gid);
-        }
-        width
+        measure_cached(&self.fonts, &self.width_cache, text, font, size, 0.0)
+    }
+
+    /// Like [`Self::measure`], but accounts for letter spacing (an extra
+    /// advance after every glyph).
+    pub fn measure_with_spacing(
+        &self,
+        text: &str,
+        font: FontId,
+        size: f32,
+        letter_spacing: f32,
+    ) -> f32 {
+        measure_cached(
+            &self.fonts,
+            &self.width_cache,
+            text,
+            font,
+            size,
+            letter_spacing,
+        )
     }
 
     fn glyph(&mut self, queue: &wgpu::Queue, font: FontId, ch: char, size: f32) -> Option<Glyph> {
@@ -344,32 +453,9 @@ impl TextEngine {
 
     fn wrap(&self, text: &str, style: &TextStyle) -> Vec<String> {
         let max = style.max_width.unwrap_or(f32::INFINITY);
-        let mut lines = Vec::new();
-        for raw_line in text.split('\n') {
-            if raw_line.trim().is_empty() {
-                lines.push(String::new());
-                continue;
-            }
-            let words: Vec<&str> = raw_line.split_whitespace().collect();
-            let mut current = String::new();
-            for word in words {
-                let candidate = if current.is_empty() {
-                    word.to_string()
-                } else {
-                    format!("{current} {word}")
-                };
-                if self.measure(&candidate, style.font, style.size) <= max || current.is_empty() {
-                    current = candidate;
-                } else {
-                    lines.push(std::mem::take(&mut current));
-                    current = word.to_string();
-                }
-            }
-            if !current.is_empty() {
-                lines.push(current);
-            }
-        }
-        lines
+        wrap_lines(text, max, |s| {
+            self.measure_with_spacing(s, style.font, style.size, style.letter_spacing)
+        })
     }
 
     /// Push text quads. (x, y) is the top-left of the text block.
@@ -392,7 +478,8 @@ impl TextEngine {
             .ascent();
 
         for (i, line) in lines.iter().enumerate() {
-            let width = self.measure(line, style.font, style.size);
+            let width =
+                self.measure_with_spacing(line, style.font, style.size, style.letter_spacing);
             let line_x = match style.align {
                 Align::Left => x,
                 Align::Center => x - width * 0.5,
@@ -432,8 +519,193 @@ impl TextEngine {
                     }
                     pen += g.advance;
                 }
+                // Tracked after every glyph (including the last) so wrapping,
+                // measurement, and alignment all agree on the line width.
+                pen += style.letter_spacing;
             }
         }
         lines.len() as f32 * line_h
+    }
+}
+
+/// Greedy word wrapping with a light balance pass: the last line of each
+/// paragraph never keeps a lone orphan word when one can be moved down.
+fn wrap_lines(text: &str, max: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw_line in text.split('\n') {
+        if raw_line.trim().is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let start = lines.len();
+        wrap_paragraph(raw_line, max, &mut measure, &mut lines);
+        balance_last_line(&mut lines[start..], max, &mut measure);
+    }
+    lines
+}
+
+fn wrap_paragraph(
+    raw: &str,
+    max: f32,
+    measure: &mut impl FnMut(&str) -> f32,
+    lines: &mut Vec<String>,
+) {
+    let mut current = String::new();
+    for word in raw.split_whitespace() {
+        if current.is_empty() {
+            current.push_str(word);
+            continue;
+        }
+        let mut candidate = String::with_capacity(current.len() + 1 + word.len());
+        candidate.push_str(&current);
+        candidate.push(' ');
+        candidate.push_str(word);
+        if measure(&candidate) <= max {
+            current = candidate;
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current.push_str(word);
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+}
+
+/// If the final line holds a single word, pull the last word of the previous
+/// line down so the paragraph ends on a fuller line. Only applied when the
+/// result still fits `max`; an over-wide word is left alone.
+fn balance_last_line(lines: &mut [String], max: f32, measure: &mut impl FnMut(&str) -> f32) {
+    if lines.len() < 2 {
+        return;
+    }
+    let last = lines.len() - 1;
+    if lines[last].split_whitespace().count() != 1 {
+        return;
+    }
+    let prev_words: Vec<String> = lines[last - 1]
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    if prev_words.len() < 2 {
+        return;
+    }
+    let moved = &prev_words[prev_words.len() - 1];
+    let mut candidate = String::with_capacity(moved.len() + 1 + lines[last].len());
+    candidate.push_str(moved);
+    candidate.push(' ');
+    candidate.push_str(&lines[last]);
+    if measure(&candidate) > max {
+        return;
+    }
+    lines[last - 1] = prev_words[..prev_words.len() - 1].join(" ");
+    lines[last] = candidate;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_fonts() -> Fonts {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+        Fonts::load(
+            &dir.join("display.ttf"),
+            &dir.join("bold.ttf"),
+            &dir.join("regular.ttf"),
+            &dir.join("mono.ttf"),
+        )
+        .expect("bundled fonts should load")
+    }
+
+    /// Deterministic stand-in for shaping: one fixed advance per character.
+    fn fake_measure(s: &str) -> f32 {
+        s.chars().count() as f32 * 10.0
+    }
+
+    #[test]
+    fn measure_is_additive() {
+        let fonts = test_fonts();
+        let cache = RefCell::new(WidthCache::default());
+        let base = measure_cached(&fonts, &cache, "Reelix", FontId::Regular, 32.0, 0.0);
+        let half = measure_cached(&fonts, &cache, "Reelix", FontId::Regular, 32.0, 1.5);
+        let full = measure_cached(&fonts, &cache, "Reelix", FontId::Regular, 32.0, 3.0);
+        let step = 1.5 * "Reelix".chars().count() as f32;
+        assert!((half - base - step).abs() < 1e-3);
+        assert!((full - half - step).abs() < 1e-3);
+    }
+
+    #[test]
+    fn letter_spacing_increases_width() {
+        let fonts = test_fonts();
+        let cache = RefCell::new(WidthCache::default());
+        let plain = measure_cached(&fonts, &cache, "spacing", FontId::Mono, 28.0, 0.0);
+        let spaced = measure_cached(&fonts, &cache, "spacing", FontId::Mono, 28.0, 2.5);
+        assert!(spaced > plain);
+        assert!((spaced - plain - 2.5 * 7.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn wrap_respects_max_width() {
+        let max = 55.0;
+        let lines = wrap_lines("aa bb cc dd ee ff gg", max, fake_measure);
+        assert!(lines.len() > 1);
+        for line in &lines {
+            let single_word = line.split_whitespace().count() <= 1;
+            assert!(
+                fake_measure(line) <= max || single_word,
+                "over-wide line: {line:?}"
+            );
+        }
+        assert!(
+            lines.last().unwrap().split_whitespace().count() > 1,
+            "last line should not be an orphan: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn long_single_word_stays_on_its_own_line() {
+        let word = "supercalifragilisticexpialidocious";
+        let lines = wrap_lines(&format!("aa {word} bb"), 40.0, fake_measure);
+        assert!(
+            lines.iter().any(|l| l.as_str() == word),
+            "word was split: {lines:?}"
+        );
+        for line in &lines {
+            let words = line.split_whitespace().count();
+            assert!(
+                words <= 1 || fake_measure(line) <= 40.0,
+                "over-wide line: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_string() {
+        let fonts = test_fonts();
+        let cache = RefCell::new(WidthCache::default());
+        assert_eq!(
+            measure_cached(&fonts, &cache, "", FontId::Regular, 32.0, 4.0),
+            0.0
+        );
+        assert_eq!(wrap_lines("", 100.0, fake_measure), vec![String::new()]);
+    }
+
+    #[test]
+    fn width_cache_returns_same_value() {
+        let fonts = test_fonts();
+        let cache = RefCell::new(WidthCache::default());
+        let first = measure_cached(&fonts, &cache, "cache me", FontId::Display, 48.0, 1.0);
+        let second = measure_cached(&fonts, &cache, "cache me", FontId::Display, 48.0, 1.0);
+        assert_eq!(first, second);
+        assert_eq!(cache.borrow().entries.len(), 1);
+    }
+
+    #[test]
+    fn width_cache_is_bounded() {
+        let mut cache = WidthCache::default();
+        for i in 0..=WIDTH_CACHE_CAP {
+            cache.insert(FontId::Regular, 16, &format!("entry {i}"), i as f32);
+        }
+        assert!(cache.entries.len() <= WIDTH_CACHE_CAP);
     }
 }
