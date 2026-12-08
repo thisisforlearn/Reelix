@@ -175,6 +175,9 @@ def build_assets(project: Path, voice: str | None = None) -> dict:
             scene["start"] = timeline[i]["start"]
             scene["end"] = round(timeline[i]["end"] + GAP, 3)
     scenes = snap_to_beats(scenes, beats)
+    if scenes:
+        # the video lasts `total`; the final scene must not end early
+        scenes[-1]["end"] = round(total, 3)
     sb["scenes"] = scenes
     sb["duration"] = round(total, 3)
     sb["captions"] = captions

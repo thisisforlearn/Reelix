@@ -61,8 +61,18 @@ def build_storyboard(
         kind = visual.get("kind", "quote")
         text = beat.get("text", "")
         if kind == "chart":
-            add({"kind": "chart", "title": visual.get("title"), "series": visual.get("series", []),
-                 "baseline": visual.get("baseline")}, text)
+            add(
+                {
+                    "kind": "chart",
+                    "title": visual.get("title"),
+                    "series": visual.get("series", []),
+                    "baseline": visual.get("baseline"),
+                    "color": visual.get("color"),
+                    "annotations": visual.get("annotations", []),
+                    "markers": visual.get("markers", []),
+                },
+                text,
+            )
         elif kind == "bars3d":
             add({"kind": "bars3d", "title": visual.get("title"), "values": visual.get("values", []),
                  "labels": visual.get("labels", []), "unit": visual.get("unit")}, text)

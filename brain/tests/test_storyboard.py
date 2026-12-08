@@ -65,7 +65,29 @@ def test_top_level_contract():
     assert "audio" not in sb  # added later by the assets stage
 
 
-def test_empty_payoff_drops_outro():
+def test_chart_annotations_survive_the_contract():
+    script = {
+        "hook": "h",
+        "beats": [
+            {
+                "text": "t",
+                "visual": {
+                    "kind": "chart",
+                    "series": [1.0, 1.2, 0.9, 1.1],
+                    "baseline": 1.0,
+                    "annotations": [{"start": 1, "end": 2, "label": "dd", "tone": "bad"}],
+                    "markers": [2],
+                },
+            }
+        ],
+        "payoff": "p",
+    }
+    sb = build_storyboard(script)
+    chart = sb["scenes"][1]
+    assert chart["kind"] == "chart"
+    assert chart["annotations"][0]["label"] == "dd"
+    assert chart["markers"] == [2]
+
     script = sample_script()
     script["payoff"] = ""
     sb = build_storyboard(script)

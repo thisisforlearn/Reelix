@@ -99,7 +99,8 @@ fn accent_color(pal: &Palette, name: &Option<String>) -> [f32; 4] {
         Some("green") => pal.good,
         Some("red") => pal.bad,
         Some("violet") => pal.accent2,
-        Some("amber") => pal.accent,
+        Some("amber") => pal.accent2,
+        Some("cyan") => pal.accent,
         _ => pal.accent,
     }
 }
@@ -239,9 +240,17 @@ impl Ctx<'_> {
             title,
             MARGIN,
             452.0 + rise,
-            &TextStyle::new(FontId::Display, font::HOOK * 1.12, pal.ink)
-                .with_width(WIDTH - 2.0 * MARGIN)
-                .with_line_height(1.02),
+            &TextStyle::new(
+                FontId::Display,
+                if title.chars().count() > 58 {
+                    font::HOOK * 0.78
+                } else {
+                    font::HOOK * 1.12
+                },
+                pal.ink,
+            )
+            .with_width(WIDTH - 2.0 * MARGIN)
+            .with_line_height(1.02),
             alpha,
         );
 
@@ -282,20 +291,10 @@ impl Ctx<'_> {
 
         // Floor glow so the bars sit on something instead of floating.
         if let Some((fx, fy)) = project(self.vp, Vec3::new(0.0, -0.1, 0.0)) {
-            self.dl.ellipse(
-                fx,
-                fy,
-                440.0,
-                98.0,
-                color::alpha(pal.accent, 0.06 * alpha),
-            );
-            self.dl.glow(
-                fx,
-                fy,
-                380.0,
-                color::alpha(pal.accent, 0.05 * alpha),
-                3.0,
-            );
+            self.dl
+                .ellipse(fx, fy, 440.0, 98.0, color::alpha(pal.accent, 0.06 * alpha));
+            self.dl
+                .glow(fx, fy, 380.0, color::alpha(pal.accent, 0.05 * alpha), 3.0);
         }
 
         let max = values.iter().fold(0.0f32, |a, &b| a.max(b.abs())).max(1e-6);
@@ -347,6 +346,7 @@ impl Ctx<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // a scene painter takes its whole scene
     fn chart(
         &mut self,
         title: &Option<String>,
@@ -436,22 +436,10 @@ impl Ctx<'_> {
             let xb = map_x(e).min(tip_x).max(xa + 1.0);
             let tone = tone_color(&pal, &ann.tone);
             let a = alpha * smoothstep(((reveal - s as f32) / 3.0).clamp(0.0, 1.0));
-            self.dl.rect(
-                xa,
-                y0,
-                xb - xa,
-                y1 - y0,
-                color::alpha(tone, 0.055 * a),
-                0.0,
-            );
-            self.dl.rect(
-                xa,
-                y0,
-                1.5,
-                y1 - y0,
-                color::alpha(tone, 0.30 * a),
-                0.0,
-            );
+            self.dl
+                .rect(xa, y0, xb - xa, y1 - y0, color::alpha(tone, 0.055 * a), 0.0);
+            self.dl
+                .rect(xa, y0, 1.5, y1 - y0, color::alpha(tone, 0.30 * a), 0.0);
             if xb - xa > 70.0 {
                 self.string(
                     &ann.label.to_uppercase(),
@@ -488,14 +476,8 @@ impl Ctx<'_> {
                 color::alpha(pal.bad, 0.045 * a),
                 0.0,
             );
-            self.dl.rect(
-                xa,
-                y0,
-                1.5,
-                y1 - y0,
-                color::alpha(pal.bad, 0.30 * a),
-                0.0,
-            );
+            self.dl
+                .rect(xa, y0, 1.5, y1 - y0, color::alpha(pal.bad, 0.30 * a), 0.0);
         }
 
         if let Some(b) = baseline {
@@ -516,7 +498,7 @@ impl Ctx<'_> {
         }
 
         // area fill
-        let floor = baseline.map(|b| map_y(b)).unwrap_or(y1);
+        let floor = baseline.map(&map_y).unwrap_or(y1);
         for pair in pts.windows(2) {
             let (xa, ya) = pair[0];
             let (_, yb) = pair[1];
@@ -554,9 +536,9 @@ impl Ctx<'_> {
         if trough_i > peak_i {
             if reveal >= peak_i as f32 {
                 let (px, py) = (map_x(peak_i), map_y(series[peak_i]));
-                let a =
-                    alpha * smoothstep(((reveal - peak_i as f32) / 3.0).clamp(0.0, 1.0));
-                self.dl.glow(px, py, 26.0, color::alpha(pal.good, 0.25 * a), 3.0);
+                let a = alpha * smoothstep(((reveal - peak_i as f32) / 3.0).clamp(0.0, 1.0));
+                self.dl
+                    .glow(px, py, 26.0, color::alpha(pal.good, 0.25 * a), 3.0);
                 self.dl.circle(px, py, 6.5, color::alpha(pal.good, a));
                 let ly = if py < y0 + 70.0 { py + 20.0 } else { py - 44.0 };
                 let (lx, align) = if px < x0 + 90.0 {
@@ -575,9 +557,9 @@ impl Ctx<'_> {
             }
             if reveal >= trough_i as f32 {
                 let (tx, ty) = (map_x(trough_i), map_y(series[trough_i]));
-                let a =
-                    alpha * smoothstep(((reveal - trough_i as f32) / 3.0).clamp(0.0, 1.0));
-                self.dl.glow(tx, ty, 26.0, color::alpha(pal.bad, 0.25 * a), 3.0);
+                let a = alpha * smoothstep(((reveal - trough_i as f32) / 3.0).clamp(0.0, 1.0));
+                self.dl
+                    .glow(tx, ty, 26.0, color::alpha(pal.bad, 0.25 * a), 3.0);
                 self.dl.circle(tx, ty, 6.5, color::alpha(pal.bad, a));
                 let ly = if ty > y1 - 70.0 { ty - 44.0 } else { ty + 18.0 };
                 let (lx, align) = if tx > x1 - 90.0 {
@@ -645,15 +627,15 @@ impl Ctx<'_> {
             );
             self.dl
                 .circle(tip_x, tip_y, 9.0 * appear, color::alpha(pal.ink, alpha));
-            self.dl.circle(
-                tip_x,
-                tip_y,
-                4.5 * appear,
-                color::alpha(pal.accent, alpha),
-            );
+            self.dl
+                .circle(tip_x, tip_y, 4.5 * appear, color::alpha(pal.accent, alpha));
         }
 
-        let change = (series[n - 1] / series[0] - 1.0) * 100.0;
+        let change = if series[0].abs() > 1e-6 {
+            (series[n - 1] / series[0] - 1.0) * 100.0
+        } else {
+            0.0
+        };
         let tone = if change >= 0.0 { pal.good } else { pal.bad };
         self.string(
             &format!("{change:+.1}%"),
@@ -809,6 +791,7 @@ impl Ctx<'_> {
         alpha: f32,
     ) {
         self.section_title(title, alpha);
+        let pal = self.palette;
         let cx = WIDTH * 0.5;
         let cy = 980.0;
         let r = 330.0;
@@ -829,7 +812,7 @@ impl Ctx<'_> {
                 let sy = cy - y * r;
                 let a = alpha * (0.05 + 0.10 * z);
                 self.dl
-                    .circle(sx, sy, 1.6 + z * 1.2, color::alpha(color::CYAN, a));
+                    .circle(sx, sy, 1.6 + z * 1.2, color::alpha(pal.accent, a));
             }
         }
 
@@ -849,10 +832,10 @@ impl Ctx<'_> {
                 sx,
                 sy,
                 26.0 + point.weight * 18.0,
-                color::alpha(color::AMBER, 0.30 * a),
+                color::alpha(pal.accent2, 0.30 * a),
                 3.0,
             );
-            self.dl.circle(sx, sy, 5.0, color::alpha(color::AMBER, a));
+            self.dl.circle(sx, sy, 5.0, color::alpha(pal.accent2, a));
             self.string(
                 &point.label,
                 sx + 16.0,
@@ -1055,15 +1038,7 @@ impl Painter {
                     annotations,
                     markers,
                     ..
-                } => ctx.chart(
-                    title,
-                    series,
-                    *baseline,
-                    annotations,
-                    markers,
-                    p,
-                    alpha,
-                ),
+                } => ctx.chart(title, series, *baseline, annotations, markers, p, alpha),
                 Scene::Stats { title, items, .. } => ctx.stats(title, items, p, alpha),
                 Scene::Cards { title, cards, .. } => ctx.cards(title, cards, p, alpha),
                 Scene::Globe { title, points, .. } => ctx.globe(title, points, p, alpha),
@@ -1233,7 +1208,11 @@ fn captions(
                 &shadow,
             );
 
-            let col = if is_active { palette.accent } else { palette.ink };
+            let col = if is_active {
+                palette.accent
+            } else {
+                palette.ink
+            };
             let st = TextStyle::new(FontId::Bold, size, col);
             text.push_text(queue, &mut dl.text, &word.text, x, y - lift, &st);
             x += ww + sp;

@@ -50,7 +50,7 @@ class _TextExtractor(HTMLParser):
 def fetch_url(url: str, timeout: float = 20.0) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
+        raw = resp.read(MAX_FILE_BYTES + 1).decode("utf-8", errors="replace")
     parser = _TextExtractor()
     parser.feed(raw)
     return "\n".join(parser.parts)

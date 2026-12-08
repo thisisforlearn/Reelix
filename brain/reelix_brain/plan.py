@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from pathlib import Path
 
@@ -140,8 +139,9 @@ def finance_script(project: Path, topic: str, cfg: dict, llm=None) -> tuple[dict
         slippage_bps=float(finance_cfg.get("slippage_bps", 5.0)),
         risk_free=float(finance_cfg.get("risk_free", 0.0)),
     )
-    chart_result = dataclasses.replace(result, equity=downsample(result.equity))
-    script = build_finance_script(chart_result, topic, llm=llm)
+    # facts and chart payloads both come from the full result: _attach_visuals
+    # downsamples the chart series itself, so drawdown dates stay index-correct
+    script = build_finance_script(result, topic, llm=llm)
     from .facts import build_facts
 
     payload = {

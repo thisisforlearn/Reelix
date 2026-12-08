@@ -35,7 +35,8 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     // deep navy vertical gradient
     let top = vec3<f32>(0.012, 0.016, 0.035);
     let bottom = vec3<f32>(0.025, 0.055, 0.095);
-    var col = mix(top, bottom, smoothstep(0.0, 1.0, uv.y));
+    // uv.y = 0 is the bottom of the frame
+    var col = mix(bottom, top, smoothstep(0.0, 1.0, uv.y));
 
     // soft glow behind the subject area
     let d = distance(uv, vec2<f32>(0.5, 0.42));

@@ -111,18 +111,21 @@ def _request_json(llm, prompt: str) -> dict:
 
 
 def _script_offenders(data: dict, allowed: set[str]) -> list[str]:
+    # Validate exactly what _normalize will display: coerce numbers/None the
+    # same way, so a model returning {"hook": 99999} cannot slip through.
     texts: list[str] = []
     hook = data.get("hook")
-    if isinstance(hook, str):
-        texts.append(hook)
+    if hook is not None:
+        texts.append(str(hook))
     for beat in data.get("beats") or []:
-        if isinstance(beat, dict) and isinstance(beat.get("text"), str):
-            texts.append(beat["text"])
-        elif isinstance(beat, str):
-            texts.append(beat)
+        if isinstance(beat, dict):
+            if beat.get("text") is not None:
+                texts.append(str(beat["text"]))
+        elif beat is not None:
+            texts.append(str(beat))
     payoff = data.get("payoff")
-    if isinstance(payoff, str):
-        texts.append(payoff)
+    if payoff is not None:
+        texts.append(str(payoff))
 
     offenders: list[str] = []
     for text in texts:
@@ -212,6 +215,11 @@ def write_script(facts: dict, llm, style: str = "finance") -> dict:
                 + ", ".join(dict.fromkeys(offenders))
             )
     hook, beats, payoff = _normalize(data)
+    words = len(" ".join([hook, *[b["text"] for b in beats], payoff]).split())
+    if words > 90:
+        raise NarrationError(
+            f"the script is {words} words - too long for a 20-25 s Short (max 90)"
+        )
     return _assemble(hook, beats, payoff, facts)
 
 
